@@ -189,6 +189,12 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
     fastMenu.store(pending && (scene==0x7c || scene==0x1b || scene==0x1d),std::memory_order_relaxed);
     refresh();
 }
+extern "C" int rot_active_allies(){
+    std::lock_guard lk(gate);
+    if(scene!=0xe || !applied || r.phase!=Battle || panel || scoreBridge || scoreVisible || resultAt)
+        return 0;
+    return r.lineup().friends;
+}
 extern "C" int rot_input(uint32_t* buttons){
     std::lock_guard lk(gate);
     int b=int(*buttons),press=b&~inputLast;inputLast=b;

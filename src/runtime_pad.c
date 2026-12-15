@@ -34,6 +34,8 @@
 #include <pthread.h>
 #include <time.h>
 #include <SDL3/SDL.h>
+#include "odyssey_coop.h"
+#include "rotation_bridge.h"
 #include <sys/stat.h>
 
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
@@ -100,9 +102,15 @@ static int keyboard_in_use;
  * seen (BilalReloaded's port #309: the Treasure Vault lever in Uncharted 1 asks to mash Triangle).
  * Every button that went down since the last read counts as pressed in that read (SDL event watch
  * on the window thread; read and cleared in sample_host). BB_PAD_LATCH=0: off. */
+static OdysseySeats coop_seats; /* owned by the gamepad reader */
+static int coop_lab;
+static SDL_JoystickID coop_primary;
 static unsigned long long pad_taps; /* bit = SDL_GamepadButton, set on BUTTON_DOWN */
 static bool SDLCALL pad_tap_watch(void *userdata, SDL_Event *event) {
     (void)userdata;
+    if (event->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+        __atomic_load_n(&coop_lab,__ATOMIC_ACQUIRE) &&
+        event->gbutton.which!=__atomic_load_n(&coop_primary,__ATOMIC_ACQUIRE)) return true;
     /* (any open pad: a press on another one makes it the pad in use, pad_pressed) */
     if (event->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN && event->gbutton.button<64)
         __atomic_or_fetch(&pad_taps,1ull<<event->gbutton.button,__ATOMIC_RELAXED);
@@ -224,6 +232,8 @@ static void use_gamepad(SDL_Gamepad *g) {
 }
 static SDL_Gamepad *current_gamepad(void) {
     if (!sdl_ready) {
+        const char *lab=getenv("BB_ODYSSEY_COOP_LAB"), *mode=getenv("BB_ODYSSEY");
+        __atomic_store_n(&coop_lab,lab && *lab=='1' && mode && *mode=='1',__ATOMIC_RELEASE);
         sdl_ready = SDL_WasInit(SDL_INIT_GAMEPAD) ? 1 : SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : -1;
         if (sdl_ready>0 && pad_latch_enabled()) SDL_AddEventWatch(pad_tap_watch,NULL);
         if (sdl_ready>0) SDL_AddEventWatch(pad_device_watch,NULL);
@@ -241,6 +251,16 @@ static SDL_Gamepad *current_gamepad(void) {
         next_pad_scan_us=now+1000000;
         list_gamepads(1);
         pad_slow("open",now);
+    }
+    if (__atomic_load_n(&coop_lab,__ATOMIC_ACQUIRE)) {
+        SDL_JoystickID previous=coop_seats.seat[1];
+        odyssey_assign(&coop_seats,gamepads,gamepad_count);
+        __atomic_store_n(&coop_primary,coop_seats.seat[0],__ATOMIC_RELEASE);
+        if (previous!=coop_seats.seat[1])
+            printf("Odyssey lab: second gamepad %s\n",coop_seats.seat[1]?"joined":"disconnected");
+        SDL_Gamepad *first=odyssey_find(gamepads,gamepad_count,coop_seats.seat[0]);
+        if (first) use_gamepad(first);
+        return first;
     }
     if (!gamepad && gamepad_count) use_gamepad(gamepads[0]);
     if (gamepad_count>1) {
@@ -329,7 +349,7 @@ static void pad_fill(SDL_Gamepad *g, PadSnap *s) {
     s->device=prompts_pad_device(g);
 }
 static pthread_mutex_t snap_lock=PTHREAD_MUTEX_INITIALIZER;
-static PadSnap snap_shared;
+static PadSnap snap_shared, partner_shared, partner_current;
 static char snap_name[96];          /* the open pad's name (runtime_pad_report) */
 /* Requests for the thread: rumble and the light bar (a sequence number each: the latest wins). */
 static pthread_mutex_t request_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -352,8 +372,12 @@ static void *pad_thread_main(void *arg) {
         SDL_Gamepad *g=current_gamepad();
         PadSnap snap;
         pad_fill(g,&snap);
+        PadSnap partner={0};
+        if (coop_seats.seat[1])
+            pad_fill(odyssey_find(gamepads,gamepad_count,coop_seats.seat[1]),&partner);
         pthread_mutex_lock(&snap_lock);
         snap_shared=snap;
+        partner_shared=partner;
         if (g) { const char *name=SDL_GetGamepadName(g); snprintf(snap_name,sizeof(snap_name),"%s",name ? name : "Game controller"); }
         else snap_name[0]=0;
         pthread_mutex_unlock(&snap_lock);
@@ -403,11 +427,13 @@ static void pad_snapshot(PadSnap *s) {
         if (pad_thread_started>0) {
             pthread_mutex_lock(&snap_lock);
             *s=snap_shared;
+            partner_current=partner_shared;
             pthread_mutex_unlock(&snap_lock);
             return;
         }
     }
     pad_fill(current_gamepad(),s);
+    pad_fill(odyssey_find(gamepads,gamepad_count,coop_seats.seat[1]),&partner_current);
 }
 /* Rumble and the light bar: through the thread, or at once with it off. */
 static void pad_request_rumble(uint16_t low, uint16_t high, uint32_t ms) {
@@ -1475,8 +1501,42 @@ static void rotate_stick(PadData *d, int rotate_dir, uint64_t now) {
 
 static void injected_mouse(float *dx, float *dy);
 static void injected_menu(PadData *d);
+static void map_buttons_and_axes(PadData *d,PadSnap pad,unsigned long long taps) {
+    for (int a=0;a<16;++a) {
+        const int b=input.pad[a];
+        if (b>=0 && ((b<64 && (pad.buttons>>b & 1ull)) || (b<64 && (taps>>b & 1ull))))
+            d->buttons|=actions[a].ps;
+        else if (b==PAD_TRIGGER_LEFT || b==PAD_TRIGGER_RIGHT) {
+            const uint8_t v=trigger(pad.axes[b==PAD_TRIGGER_LEFT ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                                                 : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER]);
+            if (v>30) d->buttons|=actions[a].ps;
+            if (actions[a].ps==BTN_L2 && v>d->l2) d->l2=v;
+            if (actions[a].ps==BTN_R2 && v>d->r2) d->r2=v;
+        }
+    }
+    if ((pad.buttons>>SDL_GAMEPAD_BUTTON_TOUCHPAD & 1ull) || (taps>>SDL_GAMEPAD_BUTTON_TOUCHPAD & 1ull))
+        d->buttons|=BTN_TOUCHPAD; /* DualSense/DS4 click */
+    if ((d->buttons & BTN_L2) && !d->l2) d->l2=255;
+    if ((d->buttons & BTN_R2) && !d->r2) d->r2=255;
+    d->left_x=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTX]); d->left_y=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTY]);
+    d->right_x=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTX]); d->right_y=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTY]);
+}
+
+static OdysseyPartner coop_sample;
+int runtime_odyssey_partner(OdysseyPartner *out) {
+    if (!out) return -1;
+    pthread_mutex_lock(&lock);
+    OdysseyPartner frame=coop_sample;
+    pthread_mutex_unlock(&lock);
+    int allies=frame.connected ? rot_active_allies() : 0;
+    int slot=odyssey_partner_slot(allies>0,allies,frame.connected);
+    *out=slot<0 ? (OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128} : frame;
+    return slot;
+}
+
 static void sample_host(PadData *d) {
     host_rotate=0;
+    coop_sample=(OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128};
     memset(d,0,sizeof(*d));
     d->left_x=d->left_y=d->right_x=d->right_y=128;
     d->orientation[3]=1.0f;
@@ -1534,27 +1594,16 @@ static void sample_host(PadData *d) {
             if (!pad_background) g=0;
             k=NULL; mouse=0; wheel=0; captured=0; wheel_until_us[0]=wheel_until_us[1]=0;
         }
+        if (partner_current.present && (pad_background || bbgpu_window_foreground())) {
+            PadData second={0};
+            map_buttons_and_axes(&second,partner_current,0);
+            coop_sample=(OdysseyPartner){second.buttons & ~BTN_OPTIONS,second.left_x,second.left_y,
+                second.right_x,second.right_y,second.l2,second.r2,1};
+        }
         uint32_t menu_key_buttons=0;
         k=menu_keys(k,menu,&menu_key_buttons);
         if (g) {
-            for (int a=0;a<16;++a) {
-                const int b=input.pad[a];
-                if (b>=0 && ((b<64 && (pad.buttons>>b & 1ull)) || (b<64 && (taps>>b & 1ull))))
-                    d->buttons|=actions[a].ps;
-                else if (b==PAD_TRIGGER_LEFT || b==PAD_TRIGGER_RIGHT) {
-                    const uint8_t v=trigger(pad.axes[b==PAD_TRIGGER_LEFT ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
-                                                                         : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER]);
-                    if (v>30) d->buttons|=actions[a].ps;
-                    if (actions[a].ps==BTN_L2 && v>d->l2) d->l2=v;
-                    if (actions[a].ps==BTN_R2 && v>d->r2) d->r2=v;
-                }
-            }
-            if ((pad.buttons>>SDL_GAMEPAD_BUTTON_TOUCHPAD & 1ull) || (taps>>SDL_GAMEPAD_BUTTON_TOUCHPAD & 1ull))
-                d->buttons|=BTN_TOUCHPAD; /* DualSense/DS4 click */
-            if ((d->buttons & BTN_L2) && !d->l2) d->l2=255;
-            if ((d->buttons & BTN_R2) && !d->r2) d->r2=255;
-            d->left_x=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTX]); d->left_y=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTY]);
-            d->right_x=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTX]); d->right_y=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTY]);
+            map_buttons_and_axes(d,pad,taps);
             /* No controller momentum. Lift small intentional inputs over the
              * camera dead zone while preserving full-scale and diagonal direction. */
             static int quick_camera=-1;
@@ -1929,7 +1978,6 @@ static void dev_menu_key(void) {
 }
 /* After the menu or the text dialog closes, buttons still held (the Cross that accepted a
  * name) stay hidden until released: the game would take them as a new press. */
-#include "rotation_bridge.h"
 static int hold_after_capture;
 static void sample(PadData *d) {
     sample_host(d);

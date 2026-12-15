@@ -25,7 +25,7 @@ fi
 [[ -n ${RUSH_OFFLINE:-} ]] || out/pyenv/Scripts/python.exe -m pip install -q --disable-pip-version-check pyinstaller pillow iced-x86 pynacl==1.6.2
 # The scripts run inside PS4Port.exe (--script): the standard modules they import come along.
 hidden=()
-for module in argparse base64 collections hashlib json re shutil struct tempfile zlib ctypes.wintypes \
+for module in _cffi_backend argparse base64 collections hashlib json re shutil struct tempfile zlib ctypes.wintypes \
               port_i18n port_i18n_texts port_widgets bbport_steam PIL.ImageTk iced_x86 xml.etree.ElementTree; do
     hidden+=(--hidden-import "$module")
 done

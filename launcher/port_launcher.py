@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Launcher for a native Windows port of a PS4 game (Tkinter; the generic base, placeholder name).
+"""Launcher for a native Windows port of a PS4 game (Heaven desktop launcher).
 
 Chooses the game folder (one setting: the folder with eboot.bin), the display and console options,
 and runs run.py with them as environment variables. Launcher options live in
@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import hashlib
 import threading
 import time
 import urllib.request
@@ -37,21 +38,25 @@ import port_i18n
 
 DATA_DIR = Path(os.environ.get('BB_DATA_DIR', PORT_DIR))
 # expanduser, not Path.home(): started without USERPROFILE or HOME, the launcher still opens.
-CONFIG_DIR = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / 'ps4port-launcher'
+CONFIG_DIR = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
 CONFIG_FILE = CONFIG_DIR / 'settings.json'
 # Portable (Game page): the launcher's settings live in this file next to the launcher instead of %APPDATA%;
 # the file being there is the switch.
 PORTABLE_FILE = DATA_DIR / 'launcher_settings.json'
 if PORTABLE_FILE.is_file():
     CONFIG_DIR, CONFIG_FILE = DATA_DIR, PORTABLE_FILE
-NAME = 'PS4 Port'  # placeholder until the port has a name
+RUSH = (PORT_DIR / 'rush.txt').is_file()
+RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Speedwagon","Caesar Zeppeli","Esidisi","Joseph Joestar (Part 2)","Kars","Lisa Lisa","Wamuu","Rudol von Stroheim","Muhammad Avdol","Vanilla Ice","DIO","Hol Horse","Iggy","Joseph Joestar (Part 3)","Jotaro Kujo (Part 3)","Noriaki Kakyoin","Jean Pierre Polnareff","N'Doul","Mariah","Pet Shop","Josuke Higashikata (Part 4)","Yoshikage Kira","Koichi Hirose","Kosaku Kawajiri","Okuyasu Nijimura","Akira Otoishi","Rohan Kishibe","Shigechi","Yukako Yamagishi","Bruno Bucciarati","Diavolo","Pannacotta Fugo","Giorno Giovanna","Guido Mista","Narancia Ghirga","Trish Una","Narciso Anasui","Ermes Costello","Jolyne Cujoh","Enrico Pucci","Weather Report","Gyro Zeppeli","Johnny Joestar","Funny Valentine","Diego Brando","Josuke Higashikata (Part 8)","Joshu Higashikata"]
+RUSH_CAPS = (30, 60, 120)
+NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.0.1-jojo'
-# No releases yet: no update check, no releases page.
-RELEASES_API = ''
-RELEASES_PAGE = ''
-UPDATES = False
-UPDATE_DIR = Path(tempfile.gettempdir()) / 'ps4port-update'
+VERSION = '0.1.0'
+REPO = 'ezeustech/Eyes-of-Heaven-Rush'
+RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
+RELEASES_PAGE = f'https://github.com/{REPO}/releases'
+ASSET = 'Eyes-of-Heaven-Rush-win64.zip'
+UPDATES = RUSH
+UPDATE_DIR = PORT_DIR / 'out' / 'updates'
 # Never copied over an installation by an update (the package does not hold them either).
 USER_FILES = ('user', 'out', 'art', 'bbport.ini', 'input.ini', 'last_run.log', 'launcher_settings.json')
 MAX_LOG_LINES = 6000
@@ -72,12 +77,12 @@ PRESENT_MODES = [('Mailbox', 'Mailbox (low latency, no tearing)'), ('Fifo', 'FIF
 # The games render 1920x1080; the window (or the screen in fullscreen) gets that image scaled
 # to its size: FSR 1 (EASU) or bilinear, then RCAS sharpening (BB_RCAS_ATTENUATION, lower
 # is sharper).
-WINDOW_SIZES = [('1280x720', '1280 × 720'), ('1600x900', '1600 × 900'),
-                ('1920x1080', "1920 × 1080 (the games' own)"), ('2560x1440', '2560 × 1440'),
-                ('1680x1050', '1680 × 1050 (16:10)'), ('1920x1200', '1920 × 1200 (16:10)'), ('2560x1600', '2560 × 1600 (16:10)'),
-                ('3840x2160', '3840 × 2160 (4K)'), ('2560x1080', '2560 × 1080 (21:9)'),
-                ('3440x1440', '3440 × 1440 (21:9)'), ('3840x1600', '3840 × 1600 (21:9)'),
-                ('5120x1440', '5120 × 1440 (32:9)')]
+WINDOW_SIZES = [('1280x720', '1280 Ã— 720'), ('1600x900', '1600 Ã— 900'),
+                ('1920x1080', "1920 Ã— 1080 (the games' own)"), ('2560x1440', '2560 Ã— 1440'),
+                ('1680x1050', '1680 Ã— 1050 (16:10)'), ('1920x1200', '1920 Ã— 1200 (16:10)'), ('2560x1600', '2560 Ã— 1600 (16:10)'),
+                ('3840x2160', '3840 Ã— 2160 (4K)'), ('2560x1080', '2560 Ã— 1080 (21:9)'),
+                ('3440x1440', '3440 Ã— 1440 (21:9)'), ('3840x1600', '3840 Ã— 1600 (21:9)'),
+                ('5120x1440', '5120 Ã— 1440 (32:9)')]
 SCALERS = [('fsr1', 'FSR 1 (AMD FidelityFX, sharp)'), ('bilinear', 'Smooth (bilinear)')]
 # Anisotropic filtering of scene textures (BB_ANISO; 0 = the game's own).
 ANISOTROPY = [('0', "Off (the game's own)"), ('4', '4x'), ('8', '8x'), ('16', '16x')]
@@ -151,7 +156,7 @@ MOUSE_RATIO_MIN, MOUSE_RATIO_MAX = 0.25, 4.0
 RESERVED_KEYS = {'Insert': 'Insert opens the in-game settings menu.',
                  'Alt_L': 'Left Alt frees the mouse cursor while held.'}
 
-APP_DEFAULTS = {'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
+APP_DEFAULTS = {'mod_odyssey': RUSH, 'mod_balance': RUSH, 'auto_install': RUSH, 'rush_direct': False, 'rush_skip_tips': True, 'rush_voice': 'random', 'game_volume': '10', 'rush_motion': False, 'rush_response': RUSH, 'rush_camera': RUSH, 'rush_clock': 'native30' if RUSH else '60', 'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
                 'fullscreen': False, 'pause_in_background': False, 'present_mode': 'Mailbox',
                 'show_fps': False,
                 'offline_player_id': True, 'anisotropy': '0',
@@ -492,9 +497,15 @@ def game_environment(s):
     # (an option, off by default).
     env['BB_PAUSE_ON_FOCUS_LOST'] = '1' if s.get('pause_in_background') else '0'
     env['BB_PRESENT_MODE'] = s['present_mode']
-    # The game steps its logic once per frame and paces itself to every second vblank: 60 Hz gives its 30 FPS,
-    # a faster vblank speeds the game up. No frame limit (the game's own pacing is the limit).
     env['BB_VBLANK_HZ'] = '60'
+    if RUSH:
+        env['BB_RUSH_BOOT_RETRY'] = '1'
+        env['BB_RUSH_DIRECT'] = '1' if s.get('rush_direct') else '0'
+        env['BB_RUSH_SKIP_TIPS'] = '1' if s.get('rush_skip_tips', True) or s.get('rush_direct') else '0'
+        env['BB_RUSH_VOICE'] = str(s['rush_voice']) if str(s.get('rush_voice')) in {str(i) for i in range(len(RUSH_VOICES))} else '-1'
+        env['BB_GAME_VOLUME'] = str(s.get('game_volume', '10'))
+        env['BB_RUSH_RESPONSE'] = '1' if s.get('rush_response') else '0'
+        env['BB_RUSH_CAMERA'] = '1' if s.get('rush_camera') else '0'
     env['BB_WINDOW_SIZE'] = str(s.get('window_size') or '1920x1080')
     # SDR output: HDR10 was never tested on this game (also over an older setting that turned it on).
     env['BB_HDR'] = '0'
@@ -523,6 +534,19 @@ def game_environment(s):
         if '=' in item:
             key, value = item.split('=', 1)
             env[key] = value
+    # Pair the engine's timing divisor with the original two-vblank wait.
+    # A legacy clock override here also changes the timing of dialogue.
+    if RUSH:
+        balance = '1' if s.get('mod_balance', True) else '0'
+        env.update(BB_ODYSSEY='1' if s.get('mod_odyssey', True) else '0',
+                   BB_RUSH_BALANCE=balance, BB_RUSH_STYLE_READY=balance, BB_RUSH_TIME_STOP=balance,
+                   BB_RUSH_BATTLE_FPS='1', BB_RUSH_DUEL_CAMERA=balance if s.get('rush_response') else '0')
+        clock = s.get('rush_clock', 'native30')
+        fps = int(clock[6:]) if clock in {f'native{n}' for n in RUSH_CAPS} else 30
+        env.update(BB_RUSH_FIXED_FPS=str(fps), BB_VBLANK_HZ=str(2 * fps),
+                   BB_TIME_SCALE='1', BB_TIME_SCALE_KEY='0', BB_TIME_SCALE_FILE='',
+                   BB_JOJO_VSYNC_INTERVAL='0', BB_RUSH_INTERPOLATE='0',
+                   BB_FRAME_GEN='off', BB_FPS_LIMIT='0', BB_JOJO_FRAME_LOG='1', BB_FPS_LOG='1')
     env['PYTHONUNBUFFERED'] = '1'
     env['PYTHONIOENCODING'] = 'utf-8'
     env['PYTHONUTF8'] = '1'  # open() and the pipes must not fall back to the ANSI code page (GBK, ...)
@@ -534,37 +558,37 @@ def game_environment(s):
 # Body text keeps at least WCAG AA contrast (4.5:1) on every background it is drawn on.
 
 THEME = {
-    'bg': '#140a1d',            # sidebar and windows (the darkest)
-    'panel': '#1a0f24',         # the bottom bar with Play
-    'surface': '#1f1230',       # the page
-    'card': '#2a1640',          # cards
-    'card_hi': '#38204f',       # fields, lists, key boxes
-    'line': '#5a3a80',          # borders
-    'shadow': '#0e0614',        # the cards' hard shadow
-    'text': '#f3eefa',          # body text (14:1 on card)
-    'muted': '#a79bbd',         # secondary text (6:1 on card)
-    'faint': '#8f82a6',         # the version line (4.6:1 on bg)
-    'accent': '#e0368c',        # magenta-pink: active and hover, Play, switches
-    'accent_hi': '#ec4e9c',     # the accent under the mouse
-    'on_accent': '#ffffff',     # text on the accent (5:1)
-    'highlight': '#f2c230',     # gold: headings, the selected page, highlights
-    'highlight_hi': '#f7d35e',
-    'highlight_dim': '#b8901f',
-    'nav_active': '#2a1640',    # the selected page in the sidebar
-    'nav_hover': '#24143a',
-    'track': '#3d2757',         # switch and slider tracks, disabled buttons
-    'knob': '#a79bbd',
-    'knob_on': '#f3eefa',
-    'button': '#33204b',
-    'button_hi': '#43295f',
-    'button_line': '#6b4796',   # the border of the ordinary buttons
-    'check_off': '#7a6699',     # an unchecked box's border
-    'scrollbar': '#3d2757',
-    'scrollbar_hi': '#5a3a80',
-    'log_text': '#e6dcf3',
+    'bg': '#09111e',            # sidebar and windows (the darkest)
+    'panel': '#0d1826',         # the bottom bar with Play
+    'surface': '#111e30',       # the page
+    'card': '#192b40',          # cards
+    'card_hi': '#233950',       # fields, lists, key boxes
+    'line': '#344960',          # borders
+    'shadow': '#07101a',        # the cards' hard shadow
+    'text': '#fbf8ee',          # body text (14:1 on card)
+    'muted': '#b0c3d5',         # secondary text (6:1 on card)
+    'faint': '#92a9c1',         # the version line (4.6:1 on bg)
+    'accent': '#5ce6cf',        # mint: active and hover, Play, switches
+    'accent_hi': '#89fbea',     # the accent under the mouse
+    'on_accent': '#081a21',     # text on the accent (5:1)
+    'highlight': '#ffcc71',     # gold: headings, the selected page, highlights
+    'highlight_hi': '#ffe1a0',
+    'highlight_dim': '#c99b4d',
+    'nav_active': '#192b40',    # the selected page in the sidebar
+    'nav_hover': '#142237',
+    'track': '#34485c',         # switch and slider tracks, disabled buttons
+    'knob': '#b0c3d5',
+    'knob_on': '#fbf8ee',
+    'button': '#20354b',
+    'button_hi': '#2a465d',
+    'button_line': '#45627b',   # the border of the ordinary buttons
+    'check_off': '#7893ab',     # an unchecked box's border
+    'scrollbar': '#34485c',
+    'scrollbar_hi': '#344960',
+    'log_text': '#dff7ff',
     'error': '#ff7a6b',
-    'banner': '#2a1640',        # the Play page banner
-    'banner_lines': '#33194d',  # its speed lines
+    'banner': '#192b40',        # the Play page banner
+    'banner_lines': '#284256',  # its speed lines
 }
 BG, PANEL, SURFACE, CARD, LINE = THEME['bg'], THEME['panel'], THEME['surface'], THEME['card'], THEME['line']
 TEXT, MUTED, CARD_HI = THEME['text'], THEME['muted'], THEME['card_hi']
@@ -575,7 +599,7 @@ COLORS = {key: THEME[key] for key in ('surface', 'card', 'card_hi', 'line', 'tex
                                       'on_accent', 'highlight', 'track', 'knob', 'knob_on', 'button', 'button_hi',
                                       'button_line', 'shadow')}
 # Sidebar icons (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10).
-NAV_ICONS = {'play': '\ue768', 'game': '\ue7fc', 'display': '\ue7f4', 'controls': '\ue765',
+NAV_ICONS = {'rush': '\ue713', 'play': '\ue768', 'game': '\ue7fc', 'display': '\ue7f4', 'controls': '\ue765',
              'trophies': '\ue734', 'advanced': '\ue713', 'log': '\ue8a5'}
 # Trophy grades as the console colours them (the platinum cool white-blue, the rest metal).
 TROPHY_COLORS = {'P': '#9fd0f5', 'G': THEME['highlight'], 'S': '#cfd3da', 'B': '#cf8548'}
@@ -585,6 +609,8 @@ def load_settings():
     """The saved settings over the defaults."""
     saved = load_json(CONFIG_FILE, {})
     settings = {key: value for key, value in {**APP_DEFAULTS, **saved}.items() if key not in OBSOLETE_KEYS}
+    if RUSH and settings.get('rush_clock') not in {f'native{n}' for n in RUSH_CAPS}:
+        settings['rush_clock'] = 'native30'
     settings['portable'] = CONFIG_FILE == PORTABLE_FILE
     if import_game_controls(settings):   # the in-game menu's Controls page changed them in the last game
         try:
@@ -614,7 +640,7 @@ class Launcher:
         self.updating = False
         self.reader = None
         self.closed = False
-        root.title(f'{NAME} {VERSION} — PS4 game port for Windows')
+        root.title(f'{NAME}   /   {VERSION}')
         root.configure(bg=BG)
         self.dpi = root.winfo_fpixels('1i') / 96.0
         root.geometry(f'{self.px(1180)}x{self.px(860)}')
@@ -623,7 +649,7 @@ class Launcher:
         self.load_fonts()
         self.style()
         self.build()
-        self.show('play')
+        self.show('rush' if RUSH and '--rush-settings' in sys.argv[1:] else 'play')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.drain_output)
         root.after(150, self.detect_controller)
@@ -851,6 +877,8 @@ class Launcher:
         shell.pack(fill='both', expand=True, padx=self.px(18), pady=(self.px(14), 0))
         head = tk.Frame(shell, bg=SURFACE)
         head.pack(fill='x', padx=self.px(26), pady=(self.px(18), self.px(14)))
+        tk.Label(head, text='HEAVEN    /    ' + title.upper(), fg=ACCENT, bg=SURFACE,
+                 font=self.font_brand_sm).pack(anchor='w', pady=(0, 4))
         tk.Label(head, text=title, bg=SURFACE, fg=TEXT, font=self.font_title).pack(anchor='w')
         tk.Label(head, text=subtitle, bg=SURFACE, fg=MUTED, font=self.font_ui).pack(anchor='w', pady=(2, 0))
         # The page body scrolls when it is taller than the window (Display holds many options).
@@ -898,13 +926,20 @@ class Launcher:
     # ---- layout ------------------------------------------------------------------------------
     def build(self):
         tk = self.tk
-        side_w = self.px(248)
+        side_w = self.px(222)
         side = tk.Frame(self.root, bg=BG, width=side_w)
         side.pack(side='left', fill='y')
         side.pack_propagate(False)
-        tk.Label(side, text=NAME.upper(), bg=BG, fg=HIGHLIGHT, font=self.font_brand_lg, anchor='w').pack(
-            anchor='w', padx=18, pady=(28, 0))
-        tk.Frame(side, bg=ACCENT, height=self.px(4), width=self.px(56)).pack(anchor='w', padx=18, pady=(6, 0))
+        brand = tk.Frame(side, bg=BG)
+        brand.pack(fill='x', padx=self.px(16), pady=(self.px(23), self.px(4)))
+        from PIL import Image, ImageTk
+        try:
+            with Image.open(PORT_DIR / 'launcher' / 'port.png') as icon:
+                self.logo = ImageTk.PhotoImage(icon.resize((self.px(44),) * 2, Image.Resampling.LANCZOS))
+            tk.Label(brand, image=self.logo, bg=BG).pack(side='left')
+        except OSError:
+            pass
+        tk.Label(brand, text='RUSH' if RUSH else NAME.upper(), bg=BG, fg=TEXT, font=self.font_brand_lg).pack(side='left', padx=6)
         notes = bool(release_notes(1))
         version_label = tk.Label(side, text=_('version {}').format(VERSION) + ('  \u00b7  ' + _("what's new") if notes else ''),
                                  bg=BG, fg=THEME['faint'], font=self.font_ui_sm, anchor='w',
@@ -916,7 +951,8 @@ class Launcher:
             version_label.bind('<Leave>', lambda _e: version_label.configure(fg=THEME['faint']))
         tk.Frame(side, bg=LINE, height=self.px(2)).pack(fill='x', padx=18, pady=(16, 14))
         self.nav, self.nav_pills, self.nav_icons, self.nav_marks, self.current_page = {}, {}, {}, {}, None
-        for name, title in (('play', _('Play')), ('game', _('Game')), ('display', _('Display')),
+        for name, title in (('play', _('Home')), *((('rush', 'Mods & settings'),) if RUSH else ()),
+                            ('game', _('Game')), ('display', _('Display')),
                             ('controls', _('Controls')), ('trophies', _('Trophies')), ('advanced', _('Advanced')),
                             ('log', _('Log'))):
             row = tk.Frame(side, bg=BG, cursor='hand2')
@@ -943,7 +979,7 @@ class Launcher:
             self.nav[name], self.nav_pills[name], self.nav_marks[name] = item, pill, mark
         tk.Frame(side, bg=BG).pack(fill='both', expand=True)
         self.side = side
-        self.side_note = tk.Label(side, text=_('Native port: the original PS4 game code runs directly on Windows.'),
+        self.side_note = tk.Label(side, text='WINDOWS   /   PREVIEW' if RUSH else 'HEAVEN   /   WINDOWS',
                                   bg=BG, fg=MUTED, font=('Segoe UI', 9), justify='left',
                                   wraplength=side_w - 36)
         self.side_note.pack(anchor='w', padx=18, pady=(0, 18))
@@ -973,6 +1009,8 @@ class Launcher:
         self.root.bind_all('<MouseWheel>', self.on_wheel)
         self.root.bind_class('TCombobox', '<MouseWheel>', self.on_wheel)
         self.build_play()
+        if RUSH:
+            self.build_rush()
         self.build_game()
         self.build_display()
         self.build_controls()
@@ -1017,11 +1055,49 @@ class Launcher:
         tk = self.tk
         page = tk.Frame(self.content, bg=SURFACE)
         self.pages['play'] = page
-        self.hero = tk.Canvas(page, height=self.px(220), bg=SURFACE, highlightthickness=0, bd=0)
+        self.hero = tk.Canvas(page, height=self.px(146 if RUSH else 226), bg=BG, highlightthickness=0, bd=0)
         self.hero.pack(fill='x')
         self.hero.bind('<Configure>', lambda _e: self.draw_hero())
         shell = tk.Frame(page, bg=SURFACE)
-        shell.pack(fill='both', expand=True, padx=self.px(22), pady=(self.px(18), self.px(10)))
+        shell.pack(fill='both', expand=True, padx=self.px(34), pady=self.px(18))
+        tk.Label(shell, text="JOJO'S BIZARRE ADVENTURE", fg=HIGHLIGHT, bg=SURFACE,
+                 font=self.font_brand_sm).pack(anchor='w')
+        tk.Label(shell, text='EYES OF HEAVEN   /   RUSH' if RUSH else 'EYES OF HEAVEN', fg=TEXT, bg=SURFACE,
+                 font=self.font_hero).pack(anchor='w')
+        self.ready = tk.Label(shell, bg=SURFACE, fg=MUTED, font=self.font_ui_sm)
+        self.ready.pack(anchor='w', pady=(0, self.px(20)))
+        if RUSH:
+            row = tk.Frame(shell, bg=SURFACE)
+            row.pack(fill='x', pady=(0, self.px(16)))
+            for i, (key, title, detail) in enumerate((
+                    ('mod_odyssey', 'Bizarre Odyssey', 'Roguelite   /   Square in Free Battle'),
+                    ('mod_balance', 'Rush Combat', 'Faster recovery   /   Double health'))):
+                row.columnconfigure(i, weight=1, uniform='mods')
+                card = tk.Frame(row, bg=CARD, padx=self.px(16), pady=self.px(12))
+                card.grid(row=0, column=i, sticky='nsew', padx=(0, self.px(10) if not i else 0))
+                flag = self.var(key)
+                self.toggle(card, flag, CARD).pack(side='right')
+                for title_text, font, fg in ((title, self.font_ui_md, HIGHLIGHT), (detail, self.font_ui_sm, MUTED)):
+                    label = tk.Label(card, text=title_text, fg=fg, font=font, bg=CARD, cursor='hand2')
+                    label.pack(anchor='w')
+                    label.bind('<Button-1>', lambda _, f=flag: f.set(not f.get()))
+        links = tk.Frame(shell, bg=SURFACE)
+        links.pack(fill='x', pady=(0, self.px(22)))
+        for col, (key, label, detail) in enumerate((
+                ('rush', 'Mods & settings', 'Startup, voice and FPS') if RUSH else
+                ('display', _('Display'), _('Graphics and resolution')),
+                ('controls', _('Controls'), _('Keyboard and gamepad')),
+                ('trophies', _('Trophies'), _('View your collection')))):
+            links.columnconfigure(col, weight=1, uniform='links')
+            tile = tk.Frame(links, bg=CARD, cursor='hand2', padx=self.px(16), pady=self.px(12))
+            tile.grid(row=0, column=col, sticky='ew', padx=(0, self.px(10) if col < 2 else 0))
+            tk.Label(tile, text='↗', font=self.font_brand_md, bg=CARD, fg=ACCENT).pack(side='right')
+            tk.Label(tile, text=label, font=self.font_brand_md, bg=CARD, fg=TEXT).pack(anchor='w')
+            tk.Label(tile, text=detail, font=self.font_ui_sm, bg=CARD, fg=MUTED).pack(anchor='w')
+            for item in [tile, *tile.winfo_children()]:
+                item.bind('<Button-1>', lambda e, dest=key: self.show(dest))
+                for event, color in (('<Enter>', CARD_HI), ('<Leave>', CARD)):
+                    item.bind(event, lambda e, t=tile, bg=color: self.tint_tile(t, bg))
         row = tk.Frame(shell, bg=SURFACE)
         row.pack(fill='x', padx=self.px(22), pady=(0, self.px(8)))
         self.toggle(row, self.var('fullscreen'), SURFACE).pack(side='left')
@@ -1032,31 +1108,49 @@ class Launcher:
             side='left', padx=(self.px(24), 0))
         self.pill(row, _('Desktop shortcut'), self.shortcut, background=SURFACE, padding=(14, 6)).pack(
             side='left', padx=(self.px(8), 0))
-        self.ready = tk.Label(shell, text='', bg=SURFACE, fg=MUTED, font=self.font_ui_sm,
-                              wraplength=self.px(820), justify='left')
-        self.ready.pack(anchor='w', padx=self.px(22), pady=(self.px(8), self.px(16)))
+        self.toggle(row, self.var('show_fps'), SURFACE).pack(side='left', padx=(self.px(22), 8))
+        tk.Label(row, text=_('Show FPS'), bg=SURFACE, fg=TEXT, font=self.font_ui).pack(side='left')
+
+    @staticmethod
+    def tint_tile(tile, color):
+        for item in [tile, *tile.winfo_children()]:
+            item.configure(bg=color)
 
     def draw_hero(self):
-        """A plain banner: the game's name (param.sfo of the game folder, else the port's), its id and version."""
+        from PIL import Image, ImageDraw, ImageTk, ImageOps
         c = self.hero
+        w, h = c.winfo_width(), int(c['height'])
+        if w < 2:
+            return
+        path = Path(game_folder(self.current())) / 'sce_sys' / 'pic1.png'
+        if getattr(self, '_art_key', None) == (c, path, w, h):
+            return
+        self._art_key = (c, path, w, h)
         c.delete('all')
-        w, h = max(c.winfo_width(), 400), int(c['height'])
-        c.create_rectangle(0, 0, w, h, fill=THEME['banner'], outline='')
-        # Speed lines: plain diagonal bands towards the right edge.
-        step = self.px(46)
-        for i, x in enumerate(range(w // 2, w + h, step)):
-            c.create_polygon(x, 0, x + self.px(14 + 6 * (i % 3)), 0, x - h + self.px(14 + 6 * (i % 3)), h, x - h, h,
-                             fill=THEME['banner_lines'], outline='')
-        c.create_rectangle(0, h - self.px(6), w, h, fill=ACCENT, outline='')
-        c.create_rectangle(0, h - self.px(10), w, h - self.px(6), fill=HIGHLIGHT, outline='')
-        info = self.info
-        title = info['title'] if info else NAME
-        sub = (f"{info['id']}  ·  {_('version')} {info['version']}" if info
-               else _('Set your game folder on the Game page'))
-        x = self.px(34)
-        c.create_text(x, h // 2 - self.px(14), text=title, anchor='sw', fill=TEXT, font=self.font_hero,
-                      width=w - 2 * x)
-        c.create_text(x, h // 2 + self.px(4), text=sub, anchor='nw', fill=HIGHLIGHT, font=self.font_brand_md)
+        strip = Image.new('RGB', (w, h), BG)
+        try:
+            with Image.open(path) as src:
+                src = src.convert('RGB')
+                skew = h // 4
+                for i, center in enumerate((510, 985, 1370)):
+                    left, right = w*i//3, w*(i+1)//3
+                    width = right-left+skew
+                    panel = ImageOps.fit(src.crop((center-200, 0, center+200, 286)), (width, h))
+                    mask = Image.new('L', panel.size)
+                    ImageDraw.Draw(mask).polygon([(skew if i else 0, 0), (width, 0),
+                                                  (width-skew-5 if i<2 else width, h), (0, h)], 255)
+                    strip.paste(panel, (left-skew//2, 0), mask)
+        except OSError:
+            for x in range(0, w+h, 70):
+                ImageDraw.Draw(strip).line((x, 0, x-h, h), CARD, 32)
+            banner = PORT_DIR / 'launcher' / 'rush.png'
+            if RUSH and banner.is_file():
+                with Image.open(banner) as src:
+                    mark = ImageOps.contain(src.convert('RGB'), (w, h))
+                    strip.paste(mark, ((w - mark.width) // 2, (h - mark.height) // 2))
+        self._strip = ImageTk.PhotoImage(strip)
+        c.create_image(0, 0, anchor='nw', image=self._strip)
+        c.create_rectangle(0, h-self.px(4), w, h, fill=HIGHLIGHT, outline='')
 
     def build_game(self):
         f = self.page('game', _('Game'), _('Your own decrypted dump of the game.'))
@@ -1075,6 +1169,30 @@ class Launcher:
         self.check(f, 'offline_player_id', _("A local player ID instead of 'signed out'"),
                    _("The game gets a local player name and ID instead of 'signed out'. Nothing goes online."))
 
+    def build_rush(self):
+        f = self.page('rush', 'Mods & settings', 'Changes apply the next time you start the game.')
+        self.section(f, 'Mods', top=6)
+        self.check(f, 'mod_odyssey', 'Bizarre Odyssey',
+                   'Open Free Battle, highlight 1P vs COM and press Square or F to start a run.')
+        self.check(f, 'mod_balance', 'Rush Combat',
+                   'Applies to all fights. Uses a separate 3 GB archive. Turn off for original combat rules.')
+        self.section(f, 'Startup')
+        self.check(f, 'rush_direct', 'Go straight to Mode Select',
+                   'Advance startup notices and wait for the title voice. Press Confirm if startup pauses.')
+        self.check(f, 'rush_skip_tips', 'Skip Mode Select tips',
+                   'Hide the two-page guide. Direct startup always skips it.')
+        self.row(f, 'Title voice', self.choice(f, 'rush_voice',
+                 [('random', 'Random')] + sorted([(str(i), name) for i, name in enumerate(RUSH_VOICES)], key=lambda v: v[1]), 34),
+                 'Choose who announces the game at startup.')
+        self.section(f, 'Performance and audio')
+        self.row(f, 'FPS cap  /  In development', self.choice(f, 'rush_clock',
+                 [(f'native{n}', f'{n} FPS' + ('  /  Original' if n == 30 else '  /  Experimental'))
+                  for n in reversed(RUSH_CAPS)], 30),
+                 '30 FPS is recommended. Higher battle caps can affect timing, audio, physics and effects.')
+        self.row(f, 'Game volume', self.choice(f, 'game_volume',
+                 [(str(n), f'{n}%') for n in range(0, 101, 5)], 34),
+                 'Saved for every launch. Windows mixer settings still apply.')
+
     def build_display(self):
         f = self.page('display', _('Display'), _('How the game window is shown.'))
         self.check(f, 'fullscreen', _('Fullscreen'), _('Alt+Enter switches between window and fullscreen while you play.'))
@@ -1091,7 +1209,7 @@ class Launcher:
         self.check(f, 'show_fps', _('Show the FPS counter'))
         self.section(f, _('Resolution'))
         self.row(f, _('Window size'), self.choice(f, 'window_size', WINDOW_SIZES, 34),
-                 _('The window\'s size in windowed mode. The game draws at 1920 × 1080; a larger window, or '
+                 _('The window\'s size in windowed mode. The game draws at 1920 Ã— 1080; a larger window, or '
                    'fullscreen on a 1440p or 4K screen, gets the image upscaled to fit.'))
         self.row(f, _('Texture filtering'), self.choice(f, 'anisotropy', ANISOTROPY, 34),
                  _('Anisotropic filtering: floors, roads and walls seen at a shallow angle stay sharp '
@@ -1112,6 +1230,11 @@ class Launcher:
         self.key_buttons = {}
         self.capturing = None
         self.section(f, _('Mouse'), top=6)
+        if RUSH:
+            self.check(f, 'rush_camera', 'Keyboard camera sweeps', '1 left   /   2 up   /   3 right   /   4 down')
+            self.check(f, 'rush_response', 'Quick camera response',
+                       'Adaptive duel framing, faster tracking and lower stick and mouse smoothing.')
+
         self.check(f, 'mouse_look', _('Look around with the mouse'),
                    _('The cursor stays in the game window; hold Left Alt (or switch windows) to free it. '
                      'Insert opens the in-game settings menu.'))
@@ -1488,6 +1611,8 @@ class Launcher:
         if UPDATES:
             self.section(f, _('Updates'))
             self.check(f, 'check_updates', _('Look for a new version when the launcher starts'))
+            self.check(f, 'auto_install', 'Install verified releases automatically',
+                       'When idle, download the latest version from GitHub, verify it and restart Rush.')
             card = self.target(f)
             holder = self.tk.Frame(card, bg=CARD)
             holder.grid(row=self.next_row(card), column=0, columnspan=2, sticky='w', pady=(12, 0))
@@ -1541,10 +1666,10 @@ class Launcher:
         if not info:
             ready = _('Choose the game folder (the one with eboot.bin) on the Game page.')
         else:
-            ready = f"{info['title']} · {info['id']} · {_('version')} {info['version']}"
+            ready = f"{info['id']}    /    {_('version')} {info['version']}    /    {s['window_size']}"
         self.ready.configure(text=ready)
         if not self.process:
-            self.status.configure(text=_('Ready: {}').format(info['title']) if info else _('No game folder yet.'),
+            self.status.configure(text=_('Ready to play') if info else _('No game folder yet.'),
                                   fg=MUTED)
         self.draw_hero()
 
@@ -1594,7 +1719,7 @@ class Launcher:
             self.play_button.configure(state='disabled')
             self.stop_button.configure(state='normal')
             self.status.configure(text=_('The game is running.') if self.entered
-                                  else _('Preparing the game; it opens in its own window…'), fg=HIGHLIGHT)
+                                  else _('Preparing the game…'), fg=HIGHLIGHT)
         self.detect_controller()
 
     def set_portable(self, on):
@@ -1602,7 +1727,7 @@ class Launcher:
         global CONFIG_DIR, CONFIG_FILE
         if on == (CONFIG_FILE == PORTABLE_FILE):
             return
-        appdata = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / 'ps4port-launcher'
+        appdata = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
         old_file = CONFIG_FILE
         CONFIG_DIR, CONFIG_FILE = (DATA_DIR, PORTABLE_FILE) if on else (appdata, appdata / 'settings.json')
         try:
@@ -1683,7 +1808,7 @@ class Launcher:
         self.controller_status.configure(text=status)
 
     def play(self):
-        if self.process:
+        if self.process or self.updating:
             return
         self.collect()
         folder = game_folder(self.app)
@@ -1731,7 +1856,7 @@ class Launcher:
         self.stop_button.configure(state='normal')
         self.controller_refresh_button.configure(state='disabled')
         self.controller_test_button.configure(state='disabled')
-        self.status.configure(text=_('Preparing the game; it opens in its own window…'), fg=HIGHLIGHT)
+        self.status.configure(text=_('Preparing the game…'), fg=HIGHLIGHT)
         if closing:
             self.root.after(5000, self.root.destroy)
 
@@ -1970,7 +2095,7 @@ class Launcher:
         """Helper thread: asks GitHub for the newest release and offers it when it is newer."""
         try:
             version, url, page, body = latest_release()
-        except (OSError, ValueError, KeyError) as failure:
+        except (OSError, ValueError, KeyError, TypeError) as failure:
             if manual:
                 self.ui_calls.put(lambda error=failure: self.messagebox.showerror(
                     NAME, _('Could not check for updates: {}').format(error)))
@@ -1979,6 +2104,8 @@ class Launcher:
         def show():
             if version_tuple(version) > version_tuple(VERSION):
                 self.offer_update(version, url, page, body)
+                if not manual and FROZEN and url and self.var('auto_install').get() and not self.process:
+                    self.install_update(version, url, page, automatic=True)
             elif manual:
                 self.messagebox.showinfo(NAME, _('You have the latest version ({}).').format(VERSION))
         self.ui_calls.put(show)
@@ -2011,14 +2138,16 @@ class Launcher:
         if not self.process:
             self.status.configure(text=_('Version {} is available.').format(version), fg=HIGHLIGHT)
 
-    def install_update(self, version, url, page):
+    def install_update(self, version, url, page, automatic=False):
+        if self.updating:
+            return
         if self.process:
             self.messagebox.showinfo(NAME, _('Close the game before updating.'))
             return
         if not FROZEN or not url:  # a source tree updates with git
             webbrowser.open(page)
             return
-        if not self.messagebox.askyesno(NAME, _(
+        if not automatic and not self.messagebox.askyesno(NAME, _(
                 'Install version {} now? The launcher closes, installs it and opens again. Saves and settings '
                 'are kept.').format(version)):
             return
@@ -2031,30 +2160,29 @@ class Launcher:
 
         def work():
             try:
-                shutil.rmtree(UPDATE_DIR, ignore_errors=True)
                 UPDATE_DIR.mkdir(parents=True, exist_ok=True)
-                archive = UPDATE_DIR / 'update.zip'
-                request = urllib.request.Request(url, headers={'User-Agent': 'ps4port-launcher'})
+                workdir = Path(tempfile.mkdtemp(dir=UPDATE_DIR))
+                archive = workdir / 'update.zip'
+                address, expected = url
+                request = urllib.request.Request(address, headers={'User-Agent': 'ps4port-launcher'})
                 with urllib.request.urlopen(request, timeout=60) as response, open(archive, 'wb') as out:
                     total, done, shown = int(response.headers.get('Content-Length') or 0), 0, -1
                     while chunk := response.read(1 << 20):
-                        out.write(chunk)
                         done += len(chunk)
+                        if done > 512 * 1024 * 1024:
+                            raise OSError('Update exceeds the download limit')
+                        out.write(chunk)
                         percent = done * 100 // total if total else 0
                         if percent != shown:
                             shown = percent
                             self.ui_calls.put(lambda p=percent: progress(p))
-                with zipfile.ZipFile(archive) as package:
-                    package.extractall(UPDATE_DIR / 'new')
+                new = extract_update(archive, expected)
                 archive.unlink()
-                new = next((p.parent for p in (UPDATE_DIR / 'new').rglob('PS4Port.exe')), None)
-                if not new:
-                    raise OSError('PS4Port.exe is missing from the download')
                 # The new launcher copies itself over this installation once this one has closed.
                 subprocess.Popen([str(new / 'PS4Port.exe'), '--install-update', str(PORT_DIR), str(os.getpid())],
                                  cwd=str(new), stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
                 self.ui_calls.put(self.close)
-            except (OSError, zipfile.BadZipFile) as failure:
+            except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as failure:
                 def failed(error=failure):
                     self.updating, self.update_text = False, None
                     self.update_button.configure(state='normal')
@@ -2217,10 +2345,80 @@ def latest_release():
                                                             'User-Agent': 'ps4port-launcher'})
     with urllib.request.urlopen(request, timeout=15) as response:
         release = json.load(response)
-    version = '.'.join(re.findall(r'\d+', release['tag_name']))
-    url = next((asset['browser_download_url'] for asset in release.get('assets', [])
-                if asset.get('name', '').lower().endswith('.zip')), None)
-    return version, url, release.get('html_url') or RELEASES_PAGE, release.get('body') or ''
+    return release_info(release)
+
+
+def release_info(release):
+    tag = release['tag_name']
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+        raise ValueError('Unexpected release tag')
+    url = f'{RELEASES_PAGE}/download/{tag}/{ASSET}'
+    for asset in release.get('assets', []):
+        digest = asset.get('digest') or ''
+        if (asset.get('name') == ASSET and asset.get('browser_download_url') == url
+                and re.fullmatch('sha256:[0-9a-f]{64}', digest)):
+            return tag[1:], (url, digest[7:]), f'{RELEASES_PAGE}/tag/{tag}', release.get('body') or ''
+    raise ValueError('No verified Windows download in this release')
+
+
+def extract_update(archive, expected):
+    with archive.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+            raise OSError('Release checksum mismatch')
+    root = 'Eyes-of-Heaven-Rush'
+    with zipfile.ZipFile(archive) as package:
+        seen = set()
+        total = 0
+        for entry in package.infolist():
+            path = entry.filename.rstrip('/')
+            parts = path.split('/')
+            total += entry.file_size
+            if (parts[0] != root or path.lower() in seen or total > 1024**3
+                    or any(p in ('', '.', '..') or p.endswith((' ', '.')) for p in parts)
+                    or ':' in path or '\\' in path or (entry.external_attr >> 16) & 0o170000 == 0o120000
+                    or any(p.lower() in USER_FILES for p in parts[1:])):
+                raise OSError('Unexpected release contents')
+            seen.add(path.lower())
+        for required in ('ps4port.exe', 'bin/bb-probe.exe', 'rush.txt', 'run.py'):
+            if f'{root}/{required}'.lower() not in seen:
+                raise OSError('Incomplete release')
+        package.extractall(archive.parent)
+    return archive.parent / root
+
+
+def apply_release(source, target):
+    """Restore the old files if a locked file or a full disk interrupts an update."""
+    if not (target / 'rush.txt').is_file() or not (source / 'rush.txt').is_file():
+        raise OSError('Expected a Rush installation')
+    cache = target / 'out'
+    cache.mkdir(exist_ok=True)
+    rollback = Path(tempfile.mkdtemp(prefix='rollback-', dir=cache))
+    applied = []
+    try:
+        for path in sorted(source.rglob('*')):
+            rel = path.relative_to(source)
+            if any(part.lower() in USER_FILES for part in rel.parts) or not path.is_file():
+                continue
+            dest = target / rel
+            if not dest.resolve().is_relative_to(target.resolve()) or dest.is_symlink():
+                raise OSError('Unexpected link in installation')
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            previous = None
+            if dest.exists():
+                previous = rollback / rel
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                dest.replace(previous)
+            applied.append((dest, previous))
+            shutil.copy2(path, dest)
+    except OSError:
+        for dest, previous in reversed(applied):
+            if previous:
+                previous.replace(dest)
+            else:
+                dest.unlink(missing_ok=True)
+        shutil.rmtree(rollback, ignore_errors=True)
+        raise
+    shutil.rmtree(rollback, ignore_errors=True)
 
 
 def install_update(target, wait_pid):
@@ -2233,10 +2431,9 @@ def install_update(target, wait_pid):
     if handle:
         kernel.WaitForSingleObject(handle, 60000)
         kernel.CloseHandle(handle)
-    ignore = shutil.ignore_patterns(*USER_FILES)
-    for attempt in range(30):
+    for attempt in range(5):
         try:
-            shutil.copytree(PORT_DIR, target, dirs_exist_ok=True, ignore=ignore)
+            apply_release(PORT_DIR, target)
             break
         except OSError:  # a file still in use: the old launcher is closing
             time.sleep(1)
@@ -2304,7 +2501,7 @@ def main():
         sys.exit(run_role(args))
     if args[:1] == ['--install-update'] and len(args) == 3:
         sys.exit(install_update(args[1], args[2]))
-    if FROZEN and UPDATE_DIR not in PORT_DIR.parents:
+    if FROZEN and RUSH and UPDATE_DIR.is_dir() and time.time() - UPDATE_DIR.stat().st_mtime > 86400:
         shutil.rmtree(UPDATE_DIR, ignore_errors=True)  # what a finished update left behind
     settings = load_settings()
     if '--play' in args and game_available(settings):

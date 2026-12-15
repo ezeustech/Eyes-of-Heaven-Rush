@@ -2,6 +2,11 @@
 # drivers, adapted to the native_probe runtime through shims in shim/.
 cmake_minimum_required(VERSION 3.24)
 project(bbgpu LANGUAGES C CXX)
+# Compiler diagnostics embedded in public builds should not reveal the developer's home directory.
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    get_filename_component(RUSH_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+    add_compile_options("-ffile-prefix-map=${RUSH_SOURCE_ROOT}=.")
+endif()
 # Newer libc++ (clang 21+) no longer includes these transitively; the shadPS4, sirit and FFX
 # sources rely on them (std::abort, _countof, swprintf_s, log2, placement new, ...).
 if(WIN32)

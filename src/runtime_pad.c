@@ -703,7 +703,16 @@ static void mouse_stick(PadData *d, float dx, float dy, int captured, int keys_x
     if (dt<1.0f) dt=1.0f;
     if (dt>50.0f) dt=50.0f;
     if (dx!=0.0f || dy!=0.0f) last_motion=now;
-    const float blend=dt/(dt+25.0f);
+    static int responsive=-1;
+    if (responsive<0) {
+        const char *setting=getenv("BB_RUSH_RESPONSE");
+        responsive=setting && setting[0]=='1';
+    }
+    if (responsive) {
+        if (!dx || vx*dx<0.0f) vx=0.0f;
+        if (!dy || vy*dy<0.0f) vy=0.0f;
+    }
+    const float blend=dt/(dt+(responsive ? 5.0f : 25.0f));
     vx+=(dx/dt-vx)*blend;
     vy+=(dy/dt-vy)*blend;
     static unsigned seen_calls, history;
@@ -1546,6 +1555,25 @@ static void sample_host(PadData *d) {
             if ((d->buttons & BTN_R2) && !d->r2) d->r2=255;
             d->left_x=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTX]); d->left_y=axis(pad.axes[SDL_GAMEPAD_AXIS_LEFTY]);
             d->right_x=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTX]); d->right_y=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTY]);
+            /* No controller momentum. Lift small intentional inputs over the
+             * camera dead zone while preserving full-scale and diagonal direction. */
+            static int quick_camera=-1;
+            if (quick_camera<0) {
+                const char *setting=getenv("BB_RUSH_RESPONSE");
+                quick_camera=setting && setting[0]=='1';
+            }
+            if (quick_camera && !menu) {
+                const float x=d->right_x-128.0f,y=d->right_y-128.0f;
+                const float radius=sqrtf(x*x+y*y);
+                if (radius<=12.0f) {
+                    d->right_x=d->right_y=128;
+                } else if (radius<127.0f) {
+                    const float t=(radius-12.0f)/115.0f;
+                    const float gain=(22.0f+105.0f*t*(1.25f-0.25f*t))/radius;
+                    d->right_x=(uint8_t)(128.5f+x*gain);
+                    d->right_y=(uint8_t)(128.5f+y*gain);
+                }
+            }
             if (input.pad_invert_y) d->right_y=(uint8_t)(255-d->right_y);
             for (int t=0;t<pad.touch_count && d->touch_count<2;++t)
                 d->touches[d->touch_count++]=(PadTouch){.x=touch_axis(pad.touch[t].x,1919),
@@ -1608,6 +1636,40 @@ static void sample_host(PadData *d) {
      * is the right stick (the keys' right stick wins on its axis). */
     /* (a game menu: the menu mouse's changes that hold a button back, e.g. the cross on a statistic) */
     if (menu) d->buttons=runtime_menumouse_filter(d->buttons,keyboard_in_use || scripted);
+    /* Rush: a tap sweeps the battle camera relative to the current view.
+     * Keep the normal stick, mouse and game camera constraints in control. */
+    static int rush=-1;
+    static unsigned previous;
+    static uint64_t until;
+    static int dx,dy;
+    if (rush<0) {
+        const char *setting=getenv("BB_RUSH_CAMERA");
+        rush=setting && setting[0]=='1';
+    }
+    if (rush && !scripted) {
+        const bool *keys=(!menu && bbgpu_window_foreground() && SDL_WasInit(SDL_INIT_VIDEO))
+                         ? SDL_GetKeyboardState(NULL) : NULL;
+        unsigned mask=0;
+        if (keys) {
+            for (int i=0;i<4;++i)
+                if (keys[SDL_SCANCODE_1+i]) mask|=1u<<i;
+        }
+        unsigned pressed=mask & ~previous;
+        previous=mask;
+        if (!keys || rx || ry || abs(d->right_x-128)>16 || abs(d->right_y-128)>16 ||
+            SDL_fabsf(mdx)+SDL_fabsf(mdy)>1.0f) {
+            until=0;
+        } else if (pressed && !(pressed & (pressed-1))) {
+            dx=pressed==1 ? -1 : pressed==4 ? 1 : 0;
+            dy=pressed==2 ? -1 : pressed==8 ? 1 : 0;
+            until=now+(dx ? 155000 : 110000);
+        }
+        if (now<until) {
+            if (dx) d->right_x=dx<0 ? 0 : 255;
+            if (dy) d->right_y=dy<0 ? 0 : 255;
+            rx=dx; ry=dy;
+        }
+    }
     mouse_stick(d,mdx,mdy,captured,rx,ry);
 }
 
@@ -1867,6 +1929,7 @@ static void dev_menu_key(void) {
 }
 /* After the menu or the text dialog closes, buttons still held (the Cross that accepted a
  * name) stay hidden until released: the game would take them as a new press. */
+#include "rotation_bridge.h"
 static int hold_after_capture;
 static void sample(PadData *d) {
     sample_host(d);
@@ -1875,6 +1938,8 @@ static void sample(PadData *d) {
     record_sample(d);
     read_inject();
     replay_sample(d);
+    extern int rush_boot_confirm(void);
+    if (rush_boot_confirm()) d->buttons|=BTN_CROSS;
     d->buttons|=injected.buttons;
     {
         /* BB_PAUSE_ON_FOCUS_LOST=1 (from El Dorado 2bc14455): back from the background while it was in gameplay
@@ -1906,6 +1971,9 @@ static void sample(PadData *d) {
     }
     /* (BilalReloaded, PR #349 by the-best-is-best) a save made from the pause menu's save list gets the picture of
      * the game from before Options was pressed (the camera hooks keep running behind that menu). */
+    if (rot_input(&d->buttons)) {
+        d->left_x=d->left_y=d->right_x=d->right_y=128;d->l2=d->r2=0;
+    }
     static int options_held;
     const int options=(d->buttons&BTN_OPTIONS)!=0;
     if (options && !options_held) bbgpu_thumbnail_pause();
@@ -1930,12 +1998,22 @@ static ABI int32_t pad_close(int32_t handle) {
     if (handle!=PAD_HANDLE || !opened) return ERR_INVALID_HANDLE;
     opened=0; return 0;
 }
+/* Publish edges from the actual sample seen by the game. The time-stop
+ * manager continues running when fighter action polling is suspended. */
+static unsigned r1_presses;
+unsigned runtime_pad_r1_presses(void) {
+    return __atomic_load_n(&r1_presses,__ATOMIC_RELAXED);
+}
 static ABI int32_t pad_read_state(int32_t handle, PadData *data) {
     if (handle!=PAD_HANDLE || !opened) return ERR_INVALID_HANDLE;
     if (!data) return ERR_INVALID_ARG;
     bbgpu_input_sample(); /* low latency mode: a new frame starts here and may wait (outside the lock) */
     pthread_mutex_lock(&lock);
     sample(data); ++reads;
+    static int held_r1;
+    int down=(data->buttons & BTN_R1)!=0;
+    if (down && !held_r1) __atomic_add_fetch(&r1_presses,1,__ATOMIC_RELAXED);
+    held_r1=down;
     pthread_mutex_unlock(&lock);
     /* BB_PAD_TIMING=1 (diagnosis): every read with the same clock as BB_CAMERA_LOG (steady clock = QPC). */
     static int timing=-1;

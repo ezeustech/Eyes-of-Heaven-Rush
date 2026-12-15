@@ -175,6 +175,37 @@ def adopt_saves_cache(old, new):
               flush=True)
 
 
+def run_probe(command, env):
+    """Retry one Windows access violation only before the first JoJo frame wait."""
+    def launch():
+        return subprocess.run(command, stdin=subprocess.DEVNULL, creationflags=no_console(),
+                              env=env).returncode
+    if os.name != 'nt' or env.get('BB_RUSH_BOOT_RETRY') != '1':
+        return launch()
+    import time
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateEventW
+    create.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p]
+    create.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    name = 'Local\\RushBoot-' + os.urandom(16).hex()
+    event = create(None, 1, 0, name)
+    if not event:
+        return launch()
+    env = dict(env, BB_RUSH_BOOT_EVENT=name)
+    try:
+        start = time.monotonic()
+        code = launch()
+        if (code & 0xffffffff == 0xc0000005 and time.monotonic() - start < 12
+                and kernel.WaitForSingleObject(event, 0) == 258):
+            print('Rush: startup access violation before first game frame. Retrying once.', flush=True)
+            return launch()
+        return code
+    finally:
+        kernel.CloseHandle(event)
+
+
 def main():
     args = sys.argv[1:]
     if len(args) >= 2 and args[0] == '--after':
@@ -231,6 +262,19 @@ def main():
             fail(f'No {file} in {game}: the game dump is incomplete (extract the game again) or the wrong folder '
                  'is chosen for this game.')
         out = out_root / Path(exe).stem.split('-')[0]
+        if env.get('BB_RUSH_BALANCE') is not None:
+            archive = out_root / 'rush' / 'data0.cpk'
+            legacy = (game / 'Rush-fast-backup/restore.json').is_file()
+            enabled = env['BB_RUSH_BALANCE'] == '1'
+            env.pop('BB_RUSH_ARCHIVE', None)
+            run_script('rush_prepare.py', game, probe.parent, archive)
+            if enabled and not legacy:
+                env['BB_RUSH_ARCHIVE'] = str(archive.resolve())
+            elif not enabled and legacy:
+                stock = game.parent / 'Heaven-English/data/sim/data0.cpk'
+                if not stock.is_file() or stock.stat().st_size != 3114292848:
+                    fail('Choose an unmodified EU 1.00 game folder to disable Rush Combat.')
+                env['BB_RUSH_ARCHIVE'] = str(stock.resolve())
         prepare(game, file, out)
         run_script('content_profile.py', game, '--out', out, '--sku', env.get('BB_CONTENT_SKU', 'full'))
         # The game's trophy set (sce_sys/trophy/trophy00.trp: its texts in the console language, the icons) for the
@@ -254,7 +298,7 @@ def main():
             command += ['--trophies', str(trophy_dir)]
         loadexec.unlink(missing_ok=True)
         # No stdin: an inherited pipe (shells such as Git Bash) cost the game its console output.
-        code = subprocess.run([*command, *args], stdin=subprocess.DEVNULL, creationflags=no_console()).returncode
+        code = run_probe([*command, *args], env)
         if code != LOADEXEC_EXIT or not loadexec.is_file():
             return code
         lines = loadexec.read_text(encoding='utf-8', errors='replace').splitlines()

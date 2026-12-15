@@ -1,7 +1,7 @@
 # Building the Windows package
 
 The port builds on 64-bit Windows 10 (1903+) / 11 with MSYS2's CLANG64 toolchain. Players get the zip; they need
-nothing else installed (see `README-Port.txt`, which ships in the package as `README.txt`).
+a bundled Python environment. See the [quick start](../../README.md#quick-start).
 
 ## Toolchain
 
@@ -18,7 +18,7 @@ pacman -S --needed git patch \
 ```
 
 magic_enum, miniz, xbyak, imgui, FSR-Vulkan and LibAtrac9 are git submodules. Packaging also needs a python.org
-Windows Python 3.10+ (`WINPYTHON=path/to/python.exe` picks one); it makes a private venv in `out/pyenv` with
+Windows Python 3.11+ (`WINPYTHON=path/to/python.exe` picks one); it makes a private venv in `out/pyenv` with
 PyInstaller and Pillow.
 
 ## Build and package
@@ -26,7 +26,7 @@ PyInstaller and Pillow.
 ```bash
 git -c core.autocrlf=false submodule update --init --recursive
 BB_PGO=off bash ./build.sh                 # out/bb-probe.exe, out/bb-gpu-capabilities.exe, out/bb-play.exe
-bash packaging/windows/package.sh          # dist/ps4port-windows/ and dist/ps4port-windows.zip
+bash packaging/windows/package.sh          # out/Eyes-of-Heaven-Rush-win64.zip
 ```
 
 The FSR-Vulkan submodule must be checked out with LF line endings: build.sh applies `gpu/patches/fsr-vulkan/*.patch`
@@ -37,17 +37,11 @@ checkout: `git -C gpu/third_party/fsr-vulkan config core.autocrlf false`, then
 There is no PGO profile for this game, so always build with `BB_PGO=off` (plain -O2, no LTO).
 
 The package holds `PS4Port.exe` (the launcher, frozen with PyInstaller; it also runs `run.py` with `--run`, the
-preparation scripts with `--script` and the game without a window with `--play`), `Play PS4Port.exe`
-(`packaging/windows/play.c`: runs `PS4Port.exe --play` and waits for it), `bin/bb-probe.exe` with the CLANG64 DLLs
-it loads, the preparation scripts and `run.py`.
-
-Optional, shipped by package.sh when present (the launcher of this port does not offer upscalers, so they are not
-needed to play):
-
-- DLSS: `DLSS_SDK_ROOT=<checkout of github.com/NVIDIA/DLSS> bash packaging/windows/build_dlss.sh` builds
-  `bbport_dlss.dll` (`gpu/dlss_bridge`, the only code that uses the NVIDIA SDK, compiled with MSVC) and copies it
-  with `nvngx_dlss.dll` next to `out/bb-probe.exe`.
-- XeSS: `bash packaging/windows/fetch_xess.sh` downloads Intel's `libxess.dll` and its licence into `out/`.
+preparation scripts with `--script` and direct play with `--play`), the runtime and the local cache builders.
+The release uses the stripped executables and required CLANG64 DLLs. Keep the staging directory free of player data.
+Run `python tests/test_rush_launcher.py` and compile `tests/test_rotation.cpp` with C++20 before publishing.
+The manual Windows workflow produces a review artifact. The launcher accepts the exact asset
+`Eyes-of-Heaven-Rush-win64.zip` on a published `vX.Y.Z` release with a GitHub SHA-256 digest.
 
 ## What is different from Linux
 

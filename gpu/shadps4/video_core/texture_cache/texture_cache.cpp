@@ -587,6 +587,15 @@ ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested_info, Bindi
     return cache_image_id;
 }
 
+// Pool reuse can preserve address, size and format but change how bytes map to texels.
+static bool SameSurfaceLayout(const ImageInfo& a, const ImageInfo& b) {
+    return a.pitch == b.pitch && a.tile_mode == b.tile_mode && a.array_mode == b.array_mode &&
+           a.num_samples == b.num_samples && a.num_bits == b.num_bits &&
+           a.bank_swizzle == b.bank_swizzle && a.alt_tile == b.alt_tile &&
+           a.props.is_block == b.props.is_block &&
+           (a.resources.levels == 1 || a.props.is_pow2 == b.props.is_pow2);
+}
+
 std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& image_info,
                                                            BindingType binding,
                                                            ImageId cache_image_id,
@@ -622,6 +631,18 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
 
         if (const auto depth_image_id = ResolveDepthOverlap(image_info, binding, cache_image_id)) {
             return {depth_image_id, -1, -1};
+        }
+
+        // Preserve intentional subresource and depth views, but never treat a
+        // different tiling of an equal-sized color allocation as its old image.
+        if (image_info.guest_size == cache_image.info.guest_size &&
+            image_info.size == cache_image.info.size &&
+            image_info.props.is_block == cache_image.info.props.is_block &&
+            !image_info.props.is_depth && !cache_image.info.props.is_depth &&
+            (!SameSurfaceLayout(image_info, cache_image.info) ||
+             image_info.resources.levels != cache_image.info.resources.levels ||
+             image_info.resources.layers != cache_image.info.resources.layers)) {
+            return {merged_image_id, -1, -1};
         }
 
         // Compressed view of uncompressed image with same block size.
@@ -940,13 +961,15 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
                image.info.guest_size == info.guest_size && image.info.size == info.size &&
                image.info.pixel_format == info.pixel_format;
     };
-    if ((cached.generation == registry_generation.load(std::memory_order_relaxed) || still_exact()) &&
-        cached.address == info.guest_address &&
+    // Overlapping views must be resolved again if the allocation or layout changed.
+    if (cached.address == info.guest_address &&
         cached.size == info.guest_size && cached.extent == info.size &&
         cached.format == info.pixel_format && cached.type == info.type &&
         cached.exact_fmt == exact_fmt && cached.binding == desc.type &&
         cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
-        !BbToggle::Disabled(BbToggle::FindImageCache)) {
+        !BbToggle::Disabled(BbToggle::FindImageCache) &&
+        (cached.generation == registry_generation.load(std::memory_order_relaxed) || still_exact()) &&
+        cached.image_id && SameSurfaceLayout(info, slot_images[cached.image_id].info)) {
         Image& image = slot_images[cached.image_id];
         // bbport diagnosis (BB_MIP_LOG): the fast path handing back a single-level image that lies
         // inside a multi-level one (the merge below never runs for it then).
@@ -997,7 +1020,10 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         if (cache_image.info.guest_size != info.guest_size && !deeper_depth_array) {
             continue;
         }
-        if (cache_image.info.size != info.size) {
+        if (cache_image.info.size != info.size ||
+            (!deeper_depth_array && (!SameSurfaceLayout(info, cache_image.info) ||
+             info.resources.levels != cache_image.info.resources.levels ||
+             info.resources.layers != cache_image.info.resources.layers))) {
             continue;
         }
         if (!IsVulkanFormatCompatible(cache_image.info.pixel_format, info.pixel_format) ||
@@ -1715,23 +1741,18 @@ void TextureCache::RefreshImage(Image& image) {
     TRACE_HINT(fmt::format("{:x}:{:x}", image.info.guest_address, image.info.guest_size));
 
     if (True(image.flags & ImageFlagBits::MaybeCpuDirty) &&
-        False(image.flags & ImageFlagBits::CpuDirty)) {
-        // The image size should be less than page size to be considered MaybeCpuDirty
-        // So this calculation should be very uncommon and reasonably fast
-        // For now we'll just check up to 64 first pixels
-        const auto addr = std::bit_cast<u8*>(image.info.guest_address);
-        const u32 w = std::min(image.info.size.width, u32(8));
-        const u32 h = std::min(image.info.size.height, u32(8));
-
-        const u32 s_w = image.info.props.is_block ? Common::DivCeil(w, 4u) : w;
-        const u32 s_h = image.info.props.is_block ? Common::DivCeil(h, 4u) : h;
-        const u32 size = s_w * s_h * (image.info.num_bits / 8);
-        const u64 hash = XXH3_64bits(addr, size);
+        False(image.flags & (ImageFlagBits::CpuDirty | ImageFlagBits::GpuDirty))) {
+        // Match MarkAsMaybeDirty's full span, including transparent margins and later mips.
+        const auto addr = std::bit_cast<const u8*>(image.info.guest_address);
+        const u64 hash = XXH3_64bits(addr, image.info.guest_size);
         if (image.hash == hash) {
             image.flags &= ~ImageFlagBits::MaybeCpuDirty;
             return;
         }
         image.hash = hash;
+    } else {
+        // A definite write supersedes any older shared-page snapshot.
+        image.hash = 0;
     }
 
     NoteAsyncAccess("texture upload", image.info.guest_address, image.info.guest_size, false, true);

@@ -55,7 +55,7 @@ typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Li
 /* commit: a save file opened for writing is written to a temporary copy (temp), which replaces
  * the file (commit) in one rename when closed: a crash or a kill mid-save leaves the old file
  * (from bloodborne_pc 0.5). */
-typedef struct { int used, host, dirty; Listing *dir; size_t position; char path[512]; char *commit, *temp; } File;
+typedef struct { int used, host, dirty, chapters; Listing *dir; size_t position; char path[512]; char *commit, *temp; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -119,11 +119,37 @@ void runtime_file_unmount(const char *guest) {
     }
     pthread_mutex_unlock(&lock);
 }
+/* The CUSA04909 1.00 region archive is hard linked to other installs.
+ * Overlay just the English stage intro BC3 payload when present. */
+static unsigned char *rush_chapters;
+enum { RUSH_CHAPTER_SIZE=1024*1024 };
+static void load_rush_chapters(const char *app0) {
+    char path[1024];
+    snprintf(path,sizeof(path),"%s/data/sim/rush_chapters.bc3",app0);
+    FILE *f=fopen(path,"rb");
+    if (!f) return;
+    unsigned char *payload=malloc(RUSH_CHAPTER_SIZE);
+    if (payload && fread(payload,1,RUSH_CHAPTER_SIZE,f)==RUSH_CHAPTER_SIZE && fgetc(f)==EOF)
+        rush_chapters=payload;
+    else free(payload);
+    fclose(f);
+}
+#include "rotation_bridge.h"
+static void overlay_chapters(int fd, int h, void *buffer, int64_t offset, ssize_t n) {
+    if (!rush_chapters || n<=0 || fd<3 || fd>=MAX_FILES || !files[fd].chapters) return;
+    if (offset<0) offset=host_lseek(h,0,SEEK_CUR)-n;
+    const int64_t start=2358167300LL, end=start+RUSH_CHAPTER_SIZE;
+    if (offset<0 || offset>=end || offset+n<=start) return;
+    int64_t first=offset>start ? offset : start, last=offset+n<end ? offset+n : end;
+    memcpy((unsigned char*)buffer+(first-offset),rush_chapters+(first-start),(size_t)(last-first));
+    if (first==start) printf("Rush: English stage chapter graphic loaded\n");
+}
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
 void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
     snprintf(user_root,sizeof(user_root),"%s",user);
+    load_rush_chapters(app0);
     runtime_file_mount("/app0",app0);
     runtime_file_mount("/hostapp",app0);
     const char *writable[]={"temp0","download0","data"};
@@ -141,6 +167,14 @@ static int translate(const char *guest,char *out,size_t size) {
     char buffer[1024];
     if (guest[0]!='/') snprintf(buffer,sizeof(buffer),"/app0/%s",guest);
     else snprintf(buffer,sizeof(buffer),"%s",guest);
+    if (!strcmp(buffer,"/app0/data/sim/data0.cpk")) {
+        const char *archive=getenv("BB_RUSH_ARCHIVE");
+        if (archive && *archive) {
+            if (strlen(archive)>=size) return ENAMETOOLONG;
+            strcpy(out,archive);
+            return 0;
+        }
+    }
     for (const char *p=buffer;(p=strstr(p,".."));p+=2)
         if ((p==buffer || p[-1]=='/') && (p[2]==0 || p[2]=='/')) return EACCES;
     pthread_mutex_lock(&lock);
@@ -506,6 +540,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     }
     files[fd]=(File){.used=1,.host=host,.dir=dir,.commit=commit,.temp=temp};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
+    files[fd].chapters=rush_chapters && s.st_size==2839002912LL && strstr(guest,"dataRegion0.cpk");
     ++opens;
     pthread_mutex_unlock(&lock);
     if (audio_trace() && strstr(guest,"sound")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
@@ -594,6 +629,7 @@ static int64_t do_read(int fd,void *buffer,uint64_t size) {
     if (h<0) return -EBADF;
     ssize_t n=read_full(h,buffer,size,-1);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
+    overlay_chapters(fd,h,buffer,-1,n);
     trace_bank_read(fd,size,-1,n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
@@ -603,6 +639,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     if (h<0) return -EBADF;
     ssize_t n=read_full(h,buffer,size,offset);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
+    overlay_chapters(fd,h,buffer,offset,n);
     trace_bank_read(fd,size,offset,n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;

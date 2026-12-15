@@ -41,6 +41,7 @@ typedef struct {
     uint64_t last_output_us;
     pthread_mutex_t lock;
     FILE *dump;                     /* BB_AUDIO_DUMP: raw converted PCM per port */
+    int rush_pacing;
     int stats;
     uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns; /* BB_AUDIO_STATS */
     unsigned stat_starved, stat_buffers; int stat_min_queued;
@@ -118,6 +119,16 @@ static SDL_AudioStream *open_with(const SDL_AudioSpec *device, const SDL_AudioSp
     if (stream && device!=input && !SDL_SetAudioStreamFormat(stream,input,NULL)) {
         SDL_DestroyAudioStream(stream);
         return NULL;
+    }
+    const char *volume=getenv("BB_GAME_VOLUME");
+    if (stream && volume && *volume) {
+        char *end;
+        long percent=strtol(volume,&end,10);
+        if (!*end && percent>=0 && percent<=100) {
+            if (SDL_SetAudioStreamGain(stream,(float)percent/100.0f))
+                audio_note("Runtime: game volume %ld%%\n",percent);
+            else audio_note("Runtime: volume error %s\n",SDL_GetError());
+        }
     }
     return stream;
 }
@@ -233,6 +244,8 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
         if (p->stream) SDL_ResumeAudioStreamDevice(p->stream);
         else { fflush(stdout); fprintf(stderr,"Runtime: SDL audio stream failed (%s); port %d uses the timer sink\n",SDL_GetError(),id); }
     }
+    const char *rush=getenv("BB_RUSH_TIME_STOP");
+    p->rush_pacing=rush && *rush=='1' && p->frames==256;
     p->stats=getenv("BB_AUDIO_STATS")!=NULL;
     const char *dump=getenv("BB_AUDIO_DUMP");
     if (dump) {
@@ -344,16 +357,22 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
         }
         if (pace) {
             uint64_t now=now_ns();
-            if (!p->next_deadline_ns || now>p->next_deadline_ns+8*period) p->next_deadline_ns=now; /* start or stall: restart cadence */
+            if (!p->next_deadline_ns || now>p->next_deadline_ns+(p->rush_pacing ? 1u : 8u)*period) p->next_deadline_ns=now; /* start or stall: restart cadence */
             else sleep_until(p->next_deadline_ns);
             p->next_deadline_ns+=period;
         }
         if (p->stream) {
             /* The device drains the queue in quanta (21 ms on PipeWire), so the level
                is a sawtooth: its minimum over ~32 buffers is what gets controlled. */
-            int qb=(int)queue_bytes, low=2*qb, queued=SDL_GetAudioStreamQueued(p->stream);
+            int qb=(int)queue_bytes, low=(p->rush_pacing ? 4 : 2)*qb, queued=SDL_GetAudioStreamQueued(p->stream);
             static const unsigned char silence[2048*8*4];
-            if (queued<qb) {
+            /* Rush: keep 21 ms in reserve for short render stalls. Do not
+             * splice silence into an already playing effect at low water.
+             * Re-prime only on startup or an actual underrun. */
+            if (p->rush_pacing && queued==0) {
+                if (SDL_PutAudioStreamData(p->stream,silence,low))
+                    queued=low;
+            } else if (!p->rush_pacing && queued<qb) {
                 SDL_PutAudioStreamData(p->stream,silence,low-queued<qb ? low-queued : qb);
                 queued=low;
             }

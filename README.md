@@ -1,105 +1,83 @@
-# JoJo's Bizarre Adventure: Eyes of Heaven PC port (proof of concept)
+<p align="center">
+  <img src="docs/rush-banner.svg" width="100%" alt="Eyes of Heaven Rush — Bizarre Odyssey and Rush Combat">
+</p>
 
-> **PROOF OF CONCEPT ONLY. NOT MAINTAINED.**
-> This repository is published as it is, for someone else to pick up and continue. There is no support,
-> issues are disabled, and no further work is planned by the author. Fork it and carry on.
+<p align="center">
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest/download/Eyes-of-Heaven-Rush-win64.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest"><img alt="Release notes" src="https://img.shields.io/github/v/release/ezeustech/Eyes-of-Heaven-Rush?style=for-the-badge&amp;color=ffcf73&amp;labelColor=101e34&amp;label=Preview"></a>
+  <a href="LICENSE"><img alt="GPL version 2" src="https://img.shields.io/badge/License-GPL_2.0-cedae5?style=for-the-badge&amp;labelColor=101e34"></a>
+</p>
 
-## What it is
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
+  <a href="docs/jojo/infinite-rotation.md">Odyssey guide</a> &nbsp; · &nbsp;
+  <a href="docs/jojo/rush-combat.md">Combat changes</a> &nbsp; · &nbsp;
+  <a href="#troubleshooting">Troubleshooting</a> &nbsp; · &nbsp;
+  <a href="#credits">Credits</a>
+</p>
 
-A PC port runtime for **JoJo's Bizarre Adventure: Eyes of Heaven** (PS4, CUSA04909 EU, version 1.00) on Windows.
-The original PS4 x86-64 game code runs directly on the PC: a loader and HLE runtime in `src/` provide the PS4
-system libraries, the graphics are translated to Vulkan by a shadPS4-derived layer in `gpu/`, and a Python launcher
-(`launcher/`, `run.py`) prepares and starts the game.
+**Eyes of Heaven Rush** is a community Windows launcher and runtime for *JoJo’s Bizarre Adventure: Eyes of Heaven*. Build a run across eight Parts, tune the pace of combat, or play with both mods turned off.
 
-Provenance: the code is a copy of a PC port of Uncharted: The Nathan Drake Collection (Mevlock's fork of SuperMedo's
-uncharted_pc, v0.3.6.64), which in turn grew out of a Bloodborne port. Its Uncharted-only code (guest code hooks, byte
-patches, save and menu tools) is kept but runs only for Uncharted's title ids (the game profile in `src/runtime.c`);
-this game gets the generic runtime.
+> [!IMPORTANT]
+> Bring your own decrypted PS4 **EU CUSA04909, version 1.00** game folder. This project contains no game, keys, music or character art. The PS3 version is incompatible.
 
-**No game files are included.** You need your own legally dumped copy of the game: the decrypted folder with
-`eboot.bin`, `sce_sys` and `sce_module`.
+## Quick start
 
-Not affiliated with Sony Interactive Entertainment, CyberConnect2 or Bandai Namco. Licence: see LICENSE.
+1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest/download/Eyes-of-Heaven-Rush-win64.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Leave at least 4 GB free for mod data.
+2. Open **PS4Port.exe**. Under **Game**, select the folder containing `eboot.bin`, `sce_sys`, `sce_module` and `data`.
+3. On **Home**, choose your mods and press **Play**. The first launch builds local caches. Keep the original game folder available.
+4. For a run, go to **Mode Select → Free Battle**, highlight **1P vs COM** and press **Square** (Xbox **X**, keyboard **F**). Choose **Random Fights** or **Custom Run**.
 
-## Status
+The launcher checks GitHub when it opens. When idle it can download a new release, verify the SHA-256 digest from GitHub and restart. Change either preference in **Advanced**. Updates preserve your saves and settings.
 
-Works in play tests: boot, menus, story fights, saves, pad and keyboard input, trophies.
+## Two independent mods
 
-Known problems:
+| Home switch | What changes | Works on its own |
+| :--- | :--- | :--- |
+| **[Bizarre Odyssey](docs/jojo/infinite-rotation.md)** | Endless runs, character builds, item drops, revivals and a cumulative score | Yes. With stock combat, time-extension cards grant evasion instead. |
+| **[Rush Combat](docs/jojo/rush-combat.md)** | Double base health, quicker get-ups, less braking after a dash, retuned attacks and a responsive duel camera | Yes. Applies to ordinary battles too. |
 
-- **A rare silent crash as a fight starts.** The game closes without a message while a fight loads; it has not
-  been reproduced under a debugger. See [docs/jojo/crash.md](docs/jojo/crash.md).
-- **Fixed 30 fps.** The game's logic is frame-locked: every frame is one 1/30 s game step, so a higher frame rate
-  runs the whole game faster. See [docs/jojo/framerate.md](docs/jojo/framerate.md).
-- **No upscalers, frame generation or HDR.** The base port's temporal anti-aliasing, FSR 3/4, DLSS, XeSS and frame
-  generation start on scene detection made for Uncharted's shaders, which this game never runs, and it has no
-  motion vectors. HDR output was never tested. The launcher turns all of them off.
-- **Missing imports.** The JPEG and PNG codecs (`libSceJpegDec/Enc`, `libScePngDec/Enc`) and a few NpTrophy calls
-  (icons, group info) are not implemented; see the appendix of [docs/jojo/first_look.md](docs/jojo/first_look.md)
-  and `tools/missing.py`.
+Switches take effect on your next launch. Turn both off for the original fight rules with the launcher's display, controller, startup and volume settings.
 
-## Building (Windows)
+### Bizarre Odyssey
 
-MSYS2 **CLANG64** shell with the packages listed in [packaging/windows/README.md](packaging/windows/README.md), then:
+**52 fighters &nbsp; / &nbsp; 79 encounters &nbsp; / &nbsp; 157 outfits &nbsp; / &nbsp; 4 difficulties**
 
-    git clone --recursive https://github.com/Mevlock/jojo-eoh-pc-poc.git
-    cd jojo-eoh-pc-poc
-    BB_PGO=off bash ./build.sh
-    bash packaging/windows/package.sh
+Pick a fighter and follow their story, or change leads between encounters and build around shared upgrades. Choose a costume and color before the fight. Opponents roll their own looks. Larger crews rotate through waves of up to two fighters per side.
 
-`build.sh` writes `out/bb-probe.exe`, `out/bb-gpu-capabilities.exe` and `out/bb-play.exe` (plain -O2; there is no
-PGO profile for this game, so always pass `BB_PGO=off`). `package.sh` freezes the launcher with PyInstaller (it needs
-a python.org Windows Python) and writes `dist/ps4port-windows/` and `dist/ps4port-windows.zip`.
+| Chapter | Chance | What you face | Win reward |
+| :--- | ---: | :--- | :--- |
+| Story | 57% | A matchup drawn from the selected encounter pool | 1 upgrade |
+| Page Break | 33% | A harder fight across Parts | 3 upgrades |
+| Secret boss | 10% | A solo encounter with the story boss | 5 upgrades |
 
-The FSR-Vulkan submodule must be checked out with LF line endings or build.sh cannot apply its patches; see
-packaging/windows/README.md for the fix on a `core.autocrlf=true` clone.
+Every upgrade comes with a separate item pick. **Triangle** opens the inventory. **Cross** on Total Score adds the wave to your tally. Between fights, your build and score are saved automatically. [See controls, revival items and team rules →](docs/jojo/infinite-rotation.md)
 
-GitHub Actions (`.github/workflows/build.yml`) builds the same way on a `v*` tag, or by hand, and publishes
-`jojo-eoh-pc-poc-<tag>-windows.zip` as a release.
+### Rush Combat
 
-## Running
+Use **L2 + R2** for a defensive Flash Burst. It recharges over 30 seconds of active battle time. Offensive Flash Cancels use the original partial spend. Time powers have separate duration and cooldown rules. [Read the fighter and camera changes →](docs/jojo/rush-combat.md)
 
-- **Launcher:** `PS4Port.exe` from the package, or `python launcher/port_launcher.py` from a built source tree. Pick
-  the game folder on the Game page and press PLAY.
-- **Without the launcher:** `BB_GAME_DIR=<game folder> python run.py`.
+## Preview status
 
-Saves, the shader cache and `last_run.log` go to `user/`.
+| Feature | Status |
+| :--- | :--- |
+| 30 FPS | Default and recommended |
+| 60 and 120 FPS caps | **In development.** Speed, effects, audio and physics can drift. [Timing notes](docs/jojo/native-120-findings.md) |
+| Recolor previews | Approximate, sampled from the installed costume textures |
+| Multiplayer | Offline single-player only. No online services or co-op in this build. |
 
-## For whoever continues
+## Troubleshooting
 
-Where things are:
+- **Can't see Odyssey?** Enable it on Home and relaunch. Press Square while **1P vs COM** is highlighted, before entering Character Select.
+- **A fight runs too fast or effects linger?** Set **Mods & settings → FPS cap → 30 FPS** and restart.
+- **Preparation stopped?** Check the region, game version and free space on the launcher drive. Rush Combat needs a clean `data0.cpk` to build its own copy.
+- **Need to back up a run?** Close the game and copy the saves directory from **Game**. The default is `user` next to the launcher. Odyssey uses `infinite-rotation.dat` and its `.bak` backup.
+- **Found a crash?** [Open a report](https://github.com/ezeustech/Eyes-of-Heaven-Rush/issues/new/choose) with the release, active mods, FPS, matchup and last action. Remove personal paths from log excerpts. Keep game files and saves private.
 
-- `src/probe.c`: the loader (maps the prepared image, relocations, TLS, the fs to gs rewrite, guest threads).
-- `src/runtime*.c`: the HLE runtime, one file per area (kernel, memory, threads, event flags, files, save data,
-  trophies, audio, time). `runtime_resolve` in `src/runtime.c` resolves imports by scoped NID; `src/import_names.inc`
-  maps NIDs to names (regenerate with `tools/import_names.py`).
-- `src/runtime_unwind.c`: the unwinder imports libc.prx needs for C++ exceptions.
-- `src/runtime_framerate.c`: the game's frame pacing diagnostics.
-- `gpu/`: the shadPS4-derived GPU layer (Gnm, VideoOut, the Vulkan renderer, the in-game overlay in `gpu/shim/`).
-- `scripts/prepare.py`, `scripts/link_modules.py`: unpack the SELFs and link libc.prx and libSceFios2.prx natively.
-- `launcher/port_launcher.py`: the Windows launcher (Tkinter); `run.py` starts the game from its settings.
+## Credits
 
-Tools:
+Rush builds directly on **[bryanclaudio2010-collab/jojo-eoh-pc-poc](https://github.com/bryanclaudio2010-collab/jojo-eoh-pc-poc)**. Thank you to the original Eyes of Heaven PC project for the loader, launcher and runtime that made this work possible.
 
-- `tools/catch_exit.c` and `tools/catch_play.sh`: run the game under a minimal debugger that reports what ends the
-  process (for the silent crash).
-- `tools/missing.py GAME_DIR`: lists the imports the runtime does not provide yet.
-- `tools/stacks.py`: every thread's host and guest stack of a running `bb-probe.exe` (for hangs).
-- `BB_JOJO_FRAME_LOG=1`: logs the engine's frames per second and its vsync interval every 5 s.
-  `BB_JOJO_VSYNC_INTERVAL=1..4` changes the interval (1 = 60 fps at double game speed; a diagnostic only).
-- `BB_EVF_TRACE=1`: traces every event flag call with the flag's name and the game code that asked.
+The codebase descends from **Mevlock**’s fork of **SuperMedo**’s Uncharted PC port and earlier Bloodborne work. The Vulkan renderer derives from **[shadPS4](https://github.com/shadps4-emu/shadPS4)**. See the [Windows build guide](packaging/windows/README.md), [license](LICENSE) and [third-party notices](packaging/windows/licenses).
 
-Notes on this game, in [docs/jojo/](docs/jojo/):
-[first_look.md](docs/jojo/first_look.md) (executable, imports, engine, risks),
-[boot_progress.md](docs/jojo/boot_progress.md), [framerate.md](docs/jojo/framerate.md),
-[crash.md](docs/jojo/crash.md), [strip_inventory.md](docs/jojo/strip_inventory.md) (what of the Uncharted port is
-kept, gated or removed). The other files in `docs/` are technical notes inherited from the base port.
-
-Next steps:
-
-1. Find the silent crash at fight start (local crash dumps, the ideas in docs/jojo/crash.md).
-2. Implement the JPEG/PNG codecs and the missing NpTrophy calls (shadPS4 has references for most).
-3. Smoother motion at normal game speed: try frame generation at 30 fps once the game has motion vectors and a
-   clean HUD split, or the much larger update/draw split described in docs/jojo/framerate.md.
-4. Test other releases of the game (US, JP) and version 1.01+; only EU 1.00 was tested.
-5. Remove the Uncharted-only code that the game profile keeps inert (listed in docs/jojo/strip_inventory.md).
+This is an unofficial fan project. The game and its assets belong to their respective owners. There is no affiliation with Sony Interactive Entertainment, CyberConnect2 or Bandai Namco.

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1240 350" width="1240" height="350" role="img" aria-labelledby="title desc">
+  <title id="title">Eyes of Heaven Rush</title>
+  <desc id="desc">An angular mint eye and a golden compass star trail ribbons of light across a midnight blue field.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".25">
+      <stop stop-color="#0b1122"/><stop offset=".52" stop-color="#101e34"/><stop offset="1" stop-color="#0d4650"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".95" y2=".15">
+      <stop stop-color="#baffec"/><stop offset="1" stop-color="#48e6c9"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fff2bc"/><stop offset=".6" stop-color="#ffce68"/><stop offset="1" stop-color="#ffac47"/>
+    </linearGradient>
+    <pattern id="dots" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(24)">
+      <circle cx="5" cy="5" r="1.8" fill="#79e3db" opacity=".22"/>
+    </pattern>
+    <path id="star" d="M0-65 12-14 43 0 12 14 0 65-12 14-43 0-12-14Z"/>
+    <g id="word" fill-rule="evenodd">
+      <path d="M0 0H102L123 18V66L100 85 125 137H79L59 91H42V137H0ZM42 32V58H79V32Z"/>
+      <path d="M136 0H179V102H216V0H259V117L236 137H157L136 117Z"/>
+      <path d="M293 0H395V34H315V51H372L393 68V117L370 137H270V103H350V85H293L271 67V19Z"/>
+      <path d="M407 0H450V50H490V0H533V137H490V87H450V137H407Z"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1240V350H0Z"/>
+  <path fill="url(#dots)" d="M0 0H255L0 259ZM490 350 850 0H1240V350Z"/>
+  <path fill="#0a1527" d="M595 350 881 0H1240L983 350Z"/>
+  <path fill="#153947" d="M585 350 943 0H1018L728 350Z"/>
+  <g fill="#53ecd2">
+    <path d="M515 350 846 0H879L564 350ZM1087 350 1240 158V225L1118 350Z" opacity=".25"/>
+    <path d="M568 350 890 0H897L574 350ZM1022 350 1240 90V98L1029 350ZM1140 350 1240 238V246L1149 350Z"/>
+    <path d="M0 111 134 0H159L0 124ZM0 137 163 0H170L0 139ZM736 30 1026 0H1190Z" opacity=".45"/>
+  </g>
+  <g transform="translate(954 174) rotate(-11)">
+    <g fill="none" stroke="#57e2ca">
+      <circle r="218" opacity=".33"/><circle r="200" stroke-width="3" stroke-dasharray="1 9" opacity=".6"/>
+      <circle r="153" opacity=".45"/><circle r="168" stroke-dasharray="50 8 2 8" opacity=".6"/>
+    </g>
+    <path fill="#091424" d="M-220 0Q0-224 220 0Q0 224-220 0Z"/>
+    <path fill="url(#ink)" fill-rule="evenodd" d="M-225 2Q0-233 225-2Q0 233-225 2ZM-187 2Q0 184 187-2Q0-184-187 2Z"/>
+    <circle r="72" fill="#162a3c" stroke="#2b6f78" stroke-width="2"/>
+    <use xlink:href="#star" transform="scale(2.23)" fill="url(#gold)"/>
+    <path d="M0-145V0L27-31ZM0 145V0L-27 31Z" fill="#fff8cf" opacity=".52"/>
+  </g>
+  <g fill="#ffcf73">
+    <use xlink:href="#star" transform="translate(758 62) scale(.32)"/>
+    <use xlink:href="#star" transform="translate(1159 265) scale(.41)"/>
+    <path d="M0 266 98 245 0 280ZM519 350 742 294 556 350ZM1094 57 1240 13V29Z"/>
+  </g>
+  <g transform="translate(104 109) skewX(-13)">
+    <use xlink:href="#word" transform="translate(-7 10)" fill="#050c19" stroke="#050c19" stroke-width="8"/>
+    <use xlink:href="#word" transform="translate(-4 6)" fill="#247c80"/>
+    <use xlink:href="#word" fill="url(#ink)"/>
+  </g>
+  <path d="M97 73H136M471 73H647" stroke="#ffce73" stroke-width="3"/>
+  <text x="154" y="82" font-family="Arial, sans-serif" font-size="24" font-weight="bold" letter-spacing="6" fill="#fff6db">EYES OF HEAVEN</text>
+  <path d="M65 281H86L78 295H57ZM92 281H102L94 295H84Z" fill="#ffce73"/>
+  <text x="118" y="294" font-family="Arial, sans-serif" font-size="16" font-weight="bold" letter-spacing="3.5" fill="#d6e6ed">BIZARRE ODYSSEY   /   RUSH COMBAT</text>
+</svg>

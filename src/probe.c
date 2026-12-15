@@ -46,6 +46,180 @@ typedef struct { uint64_t target, kind, value, addend; } Reloc;
 static char (*names)[128];
 static uint64_t import_count;
 static unsigned char *image;
+
+/* The Style Action meter (slot 20) is normally born full, except for
+ * seven character initializers that explicitly copy its minimum. Change
+ * only their initial value. Spending the meter still uses the regular path. */
+static void rush_style_action(unsigned char *p, uint64_t size) {
+    const char *opt=getenv("BB_RUSH_STYLE_READY");
+    if (!opt || *opt!='1') return;
+    static const unsigned calls[]={0x1d437d,0x3b4b22,0x3df1b6,0x3fc0f2,0x45289b,0x486b92,0x8c26f8};
+    if (size<0x22af8a8 ||
+        memcmp(p+0x15f22b7,"RecastFrameStyleAction",23) ||
+        memcmp(p+0x88e50a,"\xc5\xfa\x2c\xc0\x48\x83\xc4\x08\x5b\x5d\xc3\x66\x66\x2e\x0f\x1f\x84\x00\x00\x00\x00\x00",22))
+        goto unsupported;
+    for (unsigned i=0;i<sizeof(calls)/sizeof(*calls);i++) {
+        unsigned at=calls[i];
+        int32_t disp;
+        memcpy(&disp,p+at+1,4);
+        if (memcmp(p+at-5,"\xbe\x14\x00\x00\x00\xe8",6) || at+5+disp!=0x49cf70 ||
+            memcmp(p+at+17,"\xc4\xc1\x7a\x10\x46\x20\xc4\xc1\x7a\x11\x46\x18\xc4\xc1\x7a\x10\x46\x1c",18) ||
+            memcmp(p+at+46,"\xff\x90\x88\x16\x00\x00",6)) goto unsupported;
+    }
+    for (unsigned i=0;i<sizeof(calls)/sizeof(*calls);i++)
+        p[calls[i]+22]=0x1c; /* gauge maximum instead of minimum */
+    /* Clamp only long RecastFrameStyleAction values. Keep already-short
+     * actions, special overrides and zero-duration actions unchanged.
+     * mov ecx,limit / cmp eax,ecx / cmovg eax,ecx / original epilogue */
+    memcpy(p+0x88e50e,"\xb9\x68\x01\x00\x00\x39\xc8\x0f\x4f\xc1\x48\x83\xc4\x08\x5b\x5d\xc3",17);
+    const char *rate=getenv("BB_RUSH_FIXED_FPS");
+    int fps=rate ? atoi(rate) : 30;
+    int limit=(fps>=30 && fps<=120 ? fps : 30)*5;
+    memcpy(p+0x88e50f,&limit,4);
+    printf("Rush: R1 Style Action ready at spawn, base recast capped at %d ticks\n",limit);
+    return;
+unsupported:
+    fprintf(stderr,"Rush: unknown Style Action layout, keeping original meters\n");
+}
+
+/* CUSA04909 1.00. Apply once to the private image before it is executable.
+ * Validate every site first. Never globally replace the shared 30.0f. */
+static void rush_fixed_cap(unsigned char *p, uint64_t size) {
+    /* Skip only the logo, autosave explanation and offline service notices
+     * in the initial boot sequence. Keep the resource and save checks. */
+    if (size>0x22af8a8 && getenv("BB_RUSH_DIRECT") && *getenv("BB_RUSH_DIRECT")=='1' &&
+        !memcmp(p+0x864f79,"\xbe\x06\x00\x00\x00\xe8\x6d\x7c\x10\x00\x48\x89\xdf",13) &&
+        !memcmp(p+0x865079,"\xbe\x08\x00\x00\x00\xe8\x6d\x7b\x10\x00\x48\x89\xdf",13) &&
+        !memcmp(p+0x8650ae,"\xbf\x01\x00\x00\x00\xe8\x38\x12\x00\x00\x48\x89\xdf",13)) {
+        memset(p+0x864f7e,0x90,5);
+        memset(p+0x86507e,0x90,5);
+        memset(p+0x8650b3,0x90,5);
+        printf("Rush startup: direct route to title call and Mode Select\n");
+    }
+    if (size>0x22af8a8 && getenv("BB_RUSH_SKIP_TIPS") && *getenv("BB_RUSH_SKIP_TIPS")=='1' &&
+        !memcmp(p+0x83c62a,"\xbe\xa6\x00\x00\x00\x4c\x89\xfa\xe8\x79\xb3\x85\x00",13))
+        memset(p+0x83c632,0x90,5);
+    if (size>0x22af8a8 && getenv("BB_RUSH_VOICE") &&
+        !memcmp(p+0x84f3e8,"\xbf\x31\x00\x00\x00\xe8\x5e\x1b\x0e\x00\x89\xc0",12)) {
+        int pick=atoi(getenv("BB_RUSH_VOICE"));
+        if (pick>=0 && pick<50) {
+            p[0x84f3ed]=0xb8;
+            memcpy(p+0x84f3ee,&pick,4);
+            printf("Rush startup: title voice index %d\n", pick);
+        }
+    }
+    const char *value=getenv("BB_RUSH_FIXED_FPS");
+    if (!value || !*value) return;
+    int fps=atoi(value);
+    if (fps==30) return;
+    if (fps<40 || fps>120 || 3000%fps || !getenv("BB_VBLANK_HZ") ||
+        atoi(getenv("BB_VBLANK_HZ"))!=2*fps || size<0x22af8a8) goto reject;
+    static const unsigned updates[]={
+        0x6413,0x6457,0xcc7f4,0xcc838,0xcf2a2,0xcf429,0xcf679,0xdedf7,
+        0x24fff8,0x27bfed,0x31f859,0x522eb5,0x522f15,0x80e9db,0x810c09
+    };
+    static const unsigned helpers[]={0x1642ae8,0x1642af0,0x1642af4};
+#define CHECK_SITE(off, bytes) if (memcmp(p+(off),bytes,sizeof(bytes)-1)) goto reject
+    CHECK_SITE(0x9df4e3,"\xc6\x83\x02\x09\x00\x00\x1e");
+    CHECK_SITE(0x9e1090,"\xb8\x3c\x00\x00\x00\x31\xd2\xf7\xf6");
+    CHECK_SITE(0x9e1724,"\xb8\x3c\x00\x00\x00\x31\xd2\xf7\xf1");
+    CHECK_SITE(0x9e1f22,"\xbe\x3c\x00\x00\x00\x40\x88\xb7\x02\x09\x00\x00\x40\x0f\xb6\xce\xb8\x3c\x00\x00\x00");
+    CHECK_SITE(0x92484e,"\x41\x0f\xb6\x76\x0c\xe8\x68\x9e\x0b\x00");
+    CHECK_SITE(0x9e25d0,"\xb8\x89\x88\x88\x88\x48\x0f\xaf\xc3\x48\xc1\xe8\x25");
+    CHECK_SITE(0x9e25f6,"\xbe\x89\x88\x88\x88\x48\x0f\xaf\xf1\x48\xc1\xee\x25");
+    CHECK_SITE(0x12a1fcc,"\xb8\x0b\x00\x00");
+    CHECK_SITE(0x129f9f8,"\x00\x00\xf0\x41");
+    for (unsigned i=0;i<3;i++) {
+        CHECK_SITE(helpers[i],"\x8f\xc2\x6f\x42");
+    }
+    for (unsigned i=0;i<sizeof(updates)/sizeof(*updates);i++) {
+        unsigned a=updates[i];
+        int32_t units,rate;
+        CHECK_SITE(a,"\x48\x8d\x0d");
+        CHECK_SITE(a+7,"\x8b\x09\xc4\xe1\xfa\x2a\xc1\x48\x8d\x0d");
+        CHECK_SITE(a+21,"\xc5\xfa\x5e\x01\xc5\xfa\x2c\xf0\xff\x50\x38");
+        memcpy(&units,p+a+3,4);
+        memcpy(&rate,p+a+17,4);
+        if (a+7+units!=0x12a1fcc || a+21+rate!=0x129f9f8) goto reject;
+    }
+    CHECK_SITE(0xacd127,"\xc5\xfa\x5e\xc1\xc4\xc1\x7a\x11\x47\x44");
+    CHECK_SITE(0x6ada05,"\xb9\x89\x88\x88\x88\x48\x0f\xaf\xc8\x48\xc1\xe9\x24");
+#undef CHECK_SITE
+    int battle_only=0;
+#ifdef _WIN32
+    const char *split=getenv("BB_RUSH_BATTLE_FPS");
+    battle_only=(fps==60 || fps==120) && split && *split=='1';
+    /* Four aligned bytes in the unused alignment NOP between the tail jump
+     * ending the rate setter and the next function hold a shared step. */
+    if (battle_only && (memcmp(p+0x9e1f4c,
+        "\xe9\x6f\x30\x2c\x00\x66\x66\x66\x66\x66\x66\x2e\x0f\x1f\x84\x00\x00\x00\x00\x00",20) ||
+        memcmp(p+0x92477f,"\x4c\x8d\x25\x52\x4a\x91\x01",7) ||
+        memcmp(p+0x96cdb0,"\x48\x8b\x57\x60\xb8\xff\xff\xff\xff",9))) goto reject;
+#endif
+    /* Keep interval = (2 * fps) / fps = 2 through startup and settings reload.
+     * The rate setter normally clamps unsupported requests to 60. */
+    p[0x9df4e9]=p[0x9e1f23]=(unsigned char)fps;
+    int vblank=2*fps;
+    memcpy(p+0x9e1091,&vblank,4);
+    memcpy(p+0x9e1725,&vblank,4);
+    memcpy(p+0x9e1f33,&vblank,4);
+    p[0x92484e]=0xbe; /* mov esi,60 forces the setter's fallback path */
+    int fallback=60;
+    memcpy(p+0x92484f,&fallback,4);
+    float frequency=59.94f*fps/30.0f;
+    for (unsigned i=0;i<3;i++) memcpy(p+helpers[i],&frequency,4);
+    /* Only virtual updates that receive a fixed step as their second argument.
+     * Preserve conversions from elapsed units to authored 30 Hz frame numbers. */
+    int step=3000/fps;
+    /* nuccCdSpringCtrl receives 3000/fps. Scale spring integration by
+     * elapsed / stock step, not stock / elapsed (4x at 120 FPS). */
+    memcpy(p+0xacd127,"\xc5\xf2\x5e\xc0",4);
+    /* Character update countdown: replace the fixed 3000/30 decrement. */
+    memcpy(p+0x6ada06,&step,4);
+    memset(p+0x6ada0a,0x90,8);
+    for (unsigned i=0;i<sizeof(updates)/sizeof(*updates);i++) {
+        unsigned char *arg=p+updates[i]+21;
+        arg[0]=0xbe;
+        memcpy(arg+1,&step,4);
+        memset(arg+5,0x90,3);
+    }
+    if (battle_only) {
+        const int cell=0x9e1f5c;
+        int initial=100;
+        memcpy(p+cell,&initial,4);
+        for (unsigned i=0;i<sizeof(updates)/sizeof(*updates);i++) {
+            int at=updates[i]+21, disp=cell-(at+6);
+            p[at]=0x8b; p[at+1]=0x35; /* mov esi,[rip+disp32] */
+            memcpy(p+at+2,&disp,4);
+        }
+        int disp=cell-(0x6ada05+6);
+        p[0x6ada05]=0x8b; p[0x6ada06]=0x0d; /* mov ecx,[rip+disp32] */
+        memcpy(p+0x6ada07,&disp,4);
+        printf("Rush: menu timing 30 Hz, battle target %d Hz\n",fps);
+    }
+    /* Two vblank callbacks per frame. Distribute an odd step as 13+12
+     * at 120 Hz using the callback count at +900, reset each frame. */
+    for (int i=0;i<2;i++) {
+        unsigned char *dst=p+(i ? 0x9e25f6 : 0x9e25d0);
+        if (step%2) {
+            /* mov eax/esi,[r15+900h]; and eax/esi,1; add eax/esi,step/2 */
+            unsigned char code[]={0x41,0x8b,0x87,0,9,0,0,0x83,0xe0,1,0x83,0xc0,0};
+            if (i) { code[2]=0xb7; code[8]=0xe6; code[11]=0xc6; }
+            code[12]=(unsigned char)(step/2);
+            memcpy(dst,code,sizeof(code));
+        } else {
+            int half=step/2;
+            memcpy(dst+1,&half,4);
+            memset(dst+5,0x90,8);
+        }
+    }
+    printf("Rush fixed cap: %d FPS, %d units/frame, 15 update sites, paired vblanks, spring correction\n",fps,step);
+    return;
+reject:
+    fprintf(stderr,"Rush: fixed cap incompatible with this image or vblank. Select 30 FPS.\n");
+    exit(24);
+}
+
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;
 static LinkedModule modules[16];
@@ -1036,6 +1210,746 @@ float *runtime_callback_xmm(const uint64_t *regs, int x) {
 static int callback_thunk(unsigned char *f, size_t moved, const void *callback) {
     return callback_thunk_to(f,moved,callback,NULL);
 }
+/* CUSA04909 1.00. Use the duration getter shared by each time-stop
+ * family, excluding unrelated styles and scripted boss actions. */
+static unsigned rush_stop_seconds(uintptr_t base, uintptr_t player) {
+    if (!player || *(uint32_t*)(player+0x6300)!=20) return 0;
+    uintptr_t table=*(uintptr_t*)player;
+    if (table<base || table-base>0x2020000) return 0;
+    uintptr_t getter=*(uintptr_t*)(table+0x9c8)-base;
+    if (getter==0x10228b0 || getter==0xf448a0) return 9;
+    return getter==0xf39a00 ? 5 : 0;
+}
+
+#include "rotation_bridge.h"
+static unsigned rush_stop_hz;
+static struct { uintptr_t gauge; float charge; } rush_pending_stop[4];
+
+/* Keep the character's authored meter gain separate from the availability
+ * lock. The life update runs on simulation ticks, including at full HP. */
+typedef struct { uintptr_t owner; unsigned active, blocked; uint64_t until_ms; } RushLock;
+static RushLock rush_locks[4];
+static uint64_t rush_now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+}
+#include "rush_lens.h"
+static RushLens rush_lens;
+static int rush_camera_live, rush_camera_trace;
+
+static void __attribute__((ms_abi)) rush_matrix(uint64_t camera, uint64_t unused,
+        uint64_t base, uint64_t r14, uint64_t *regs) {
+    (void)unused; (void)r14;
+    /* Only freshly calculated duel poses. No scene cameras, previews, replays
+       of the previous matrix, menus, cut-ins or projection changes for UI. */
+    uint64_t caller=regs[25]-base;
+    int free_view=caller==0x7dfce3 || caller==0x7dfece;
+    int attack=caller==0x2cba5a;
+    if (!free_view && !attack && caller!=0x2d6103) return;
+    uintptr_t op=camera-0x48;
+    unsigned id=*(unsigned*)(op+(free_view?0x274:0x1bc));
+    if (id!=0) return;
+    RushPoint eye,aim;
+    memcpy(&eye,(void*)(camera+0x70),sizeof eye);
+    memcpy(&aim,(void*)(camera+0x7c),sizeof aim);
+    float fov=*(float*)(camera+0x2c), before=fov;
+    uint64_t now=rush_now_ms();
+    rush_lens.locked=0;
+    if (!free_view && !attack && rush_lens.actors[0].stamp &&
+        now-rush_lens.actors[0].stamp<=170) {
+        /* Same current-target query as the native duel solver at 2d5841.
+         * Resolve once per camera pose and retain only a position. */
+        typedef uintptr_t (__attribute__((sysv_abi)) *Lookup)(unsigned);
+        typedef uintptr_t (__attribute__((sysv_abi)) *Target)(uintptr_t);
+        uintptr_t pl=((Lookup)(base+0x8a6470))(id);
+        uintptr_t target=pl && *(uintptr_t*)(pl+0x6140) ? ((Target)(base+0x8a72f0))(pl) : 0;
+        if (target && target!=pl) {
+            memcpy(&rush_lens.opponent,(void*)(target+0x80),sizeof(RushPoint));
+            rush_lens.locked=rush_dist(rush_lens.opponent,rush_lens.actors[0].pos)<5000;
+        }
+    }
+    int ok=rush_frame(&rush_lens,now,free_view,attack,rush_locks[0].active,eye,&aim,&fov);
+    if (ok) {
+        *(float*)(camera+0x2c)=fov;
+        memcpy((void*)(camera+0x7c),&aim,sizeof aim);
+    }
+    if (rush_camera_trace) {
+        static uint64_t last,prev;
+        if (last!=caller || now-prev>185) {
+            last=caller;prev=now;
+            RushSubject *a=rush_lens.actors;
+            printf("Rush view: %llx %d eye %.0f %.0f %.0f aim %.0f %.0f %.0f fov %.1f -> %.1f pos %.0f %.0f %.0f speed %.0f crowd %.2f drive %.2f hit %.2f freeze %u lock %d pad %.2f lift %.3f\n",
+                (unsigned long long)caller,ok,eye.x,eye.y,eye.z,aim.x,aim.y,aim.z,before,fov,
+                a->pos.x,a->pos.y,a->pos.z,a->speed,rush_lens.crowd,rush_lens.drive,
+                now-rush_lens.hit<200?rush_lens.power:0,rush_lens.frozen,rush_lens.locked,rush_lens.pad,rush_lens.lift);
+        }
+    }
+}
+static void rush_camera_install(void) {
+    const char *opt=getenv("BB_RUSH_DUEL_CAMERA"), *quick=getenv("BB_RUSH_RESPONSE");
+    if (!(opt ? *opt=='1' : quick && *quick=='1')) return;
+    /* Redirect individual scalar loads. Other game modes share these constants. */
+    static const struct { unsigned site,value,opcode; float old,tuned; } tune[]={
+        /* Quaternion blend (new orientation weight), followed by the
+           eye and look-at filters (old position weights). */
+        {0x7e0100,0x15e245c,0x10,.4f,.89f},
+        {0x7e0760,0x15e248c,0x10,.8f,.10f}, {0x7e076a,0x15e2490,0x10,.9f,.40f},
+        {0x7e07bd,0x15e2494,0x10,.7f,.10f}, {0x7e07c7,0x15e248c,0x10,.8f,.40f},
+        {0x7e0a6d,0x15e2498,0x59,3,3.6f}, {0x7e0ae0,0x15e249c,0x59,5,6.7f},
+        {0x7e099c,0x15e2498,0x59,3,3.6f}, {0x7e09f1,0x15e249c,0x59,5,6.7f},
+        {0x2d5f82,0x1549170,0x10,.15f,.29f}, {0x2d5f78,0x1549178,0x10,0x1.eb8520p-4f,.27f}
+    };
+    if (memcmp(image+0x966d00,"\x55\x48\x89\xe5\x41\x57\x41\x56",8) ||
+        memcmp(image+0x7dfcde,"\xe8\x1d\x70\x18\x00",5) ||
+        memcmp(image+0x7dfec9,"\xe8\x32\x6e\x18\x00",5) ||
+        memcmp(image+0x2d60fe,"\xe8\xfd\x0b\x69\x00",5) ||
+        memcmp(image+0x2cba55,"\xe8\xa6\xb2\x69\x00",5) ||
+        memcmp(image+0x2d5841,"\xe8\xaa\x1a\x5d\x00",5) ||
+        memcmp(image+0x8a72f0,"\x48\x8b\xbf\x40\x61\x00\x00",7) ||
+        memcmp(image+0x8a6470,"\x55\x48\x89\xe5\xe8\xa7\x7c\xbf\xff",9) ||
+        memcmp(image+0x2d581d,"\xe8\x4e\x0c\x5d\x00",5)) goto unknown;
+    size_t n=sizeof tune/sizeof *tune;
+    float *pool=(float*)near_image_memory(64);
+    if (!pool) return;
+    int32_t disp[sizeof tune/sizeof *tune];
+    for (size_t i=0;i<n;i++) {
+        unsigned char *p=image+tune[i].site;
+        int32_t off;
+        memcpy(&off,p+4,4);
+        intptr_t rel=(intptr_t)&pool[i]-(intptr_t)(p+8);
+        if (memcmp(p,"\xc5\xfa",2) || p[2]!=tune[i].opcode || p[3]!=5 ||
+            tune[i].site+8+off!=tune[i].value || memcmp(image+tune[i].value,&tune[i].old,4) ||
+            (int32_t)rel!=rel) goto unknown;
+        pool[i]=tune[i].tuned;
+        disp[i]=(int32_t)rel;
+    }
+    if (!callback_thunk(image+0x966d00,6,(const void*)rush_matrix)) return;
+    if (quick && *quick=='1')
+        for (size_t i=0;i<n;i++) memcpy(image+tune[i].site+4,&disp[i],4);
+    rush_camera_live=1;
+    rush_camera_trace=getenv("BB_RUSH_VIEW_TRACE")!=NULL;
+    puts("Rush view: adaptive duel camera installed");
+    return;
+unknown:
+    puts("Rush view: unsupported layout, keeping original camera");
+}
+static int rush_locked(RushLock *lock, unsigned id) {
+    if (lock->active) return 1;
+    if (!lock->until_ms) return 0;
+    uint64_t now=rush_now_ms();
+    if (now<lock->until_ms) return 1;
+    printf("Rush cooldown: player %u ready at %" PRIu64 " ms\n",id,now);
+    lock->until_ms=0;
+    return 0;
+}
+
+static void rush_start_cooldown(RushLock *lock, unsigned id) {
+    lock->active=0;
+    uint64_t now=rush_now_ms();
+    lock->until_ms=now+15000;
+    printf("Rush cooldown: player %u ended at %" PRIu64 " ms, ready at %" PRIu64 " ms\n",id,now,lock->until_ms);
+}
+
+static unsigned rush_time_kind(uintptr_t base, uintptr_t player) {
+    if (!player) return 0;
+    if (*(uintptr_t*)player==base+0x1f11480) return 10;
+    return rush_stop_seconds(base,player);
+}
+static int rush_draining(uintptr_t gauge) {
+    uintptr_t rates=*(uintptr_t*)(gauge+0x48), end=*(uintptr_t*)(gauge+0x50);
+    return rates && end>=rates+32 && *(int32_t*)(rates+28)!=0 && *(float*)(rates+24)<0;
+}
+/* CUSA04909's time manager updates even when a fighter cannot run
+ * its action graph. Enter the character's own effect, so simultaneous
+ * timers, the world filter and the regular action cleanup still run. */
+typedef uintptr_t (__attribute__((sysv_abi)) *RushFighterFn)(unsigned);
+typedef void (__attribute__((sysv_abi)) *RushActionFn)(uintptr_t);
+typedef void (__attribute__((sysv_abi)) *RushFreezeFn)(uintptr_t,unsigned);
+typedef void (__attribute__((sysv_abi)) *RushNoticeFn)(uintptr_t,unsigned,int);
+/* King Crimson, CUSA04909 v1.00. Cache only the rendered pose. No second
+ * gameplay actor, hitbox, collision, attack, AI or controller is created. */
+enum { RUSH_BONES=320 };
+typedef struct {
+    uintptr_t player,mesh;
+    unsigned bones, draws, samples, first, key, team;
+    uintptr_t history_mesh;
+    unsigned history_bones;
+    _Alignas(64) unsigned char idle[40][RUSH_BONES*64];
+    RushPoint origin;
+    unsigned char root[3*64];
+    _Alignas(64) unsigned char palette[RUSH_BONES*64];
+} RushEcho;
+static RushEcho rush_echo[4];
+static int rush_echo_enabled;
+typedef unsigned (__attribute__((sysv_abi)) *RushViewSlot)(void);
+
+static uintptr_t rush_echo_mesh(uintptr_t pl) {
+    uintptr_t model=*(uintptr_t*)(pl+0x6158);
+    if (!model || *(uintptr_t*)model!=(uintptr_t)image+0x1f7dc50) return 0;
+    uintptr_t n=*(uintptr_t*)(model+0x28);
+    if (!n || *(uintptr_t*)n!=(uintptr_t)image+0x1f94190) return 0;
+    /* Item zero is the fighter. Transient accessories can come and go. */
+    uintptr_t group=*(uintptr_t*)(model+0x58);
+    if (!group || *(uint16_t*)(group+0x20)==0) return 0;
+    uintptr_t item=*(uintptr_t*)(group+0x18);
+    return item && *(uintptr_t*)item==n ? n : 0;
+}
+static void rush_echo_begin(unsigned id, uintptr_t pl) {
+    RushEcho *e=&rush_echo[id];
+    e->player=e->mesh=0;
+    if (!rush_echo_enabled || *(uintptr_t*)pl!=(uintptr_t)image+0x1f11480) return;
+    e->key=*(unsigned*)(pl+0x48);
+    e->team=*(unsigned*)(*(uintptr_t*)(pl+0x6140)+0x100);
+    e->player=pl;
+    e->draws=0;
+    memcpy(&e->origin,(void*)(pl+0x80),sizeof e->origin);
+    uintptr_t n=rush_echo_mesh(pl);
+    if (!n) return;
+    unsigned count=*(uint16_t*)(n+0x128);
+    uintptr_t src=*(uintptr_t*)(n+0x318);
+    if (!count || count>RUSH_BONES || !src) return;
+    memcpy(e->palette,(void*)src,count*64);
+    memcpy(e->root,(void*)(n+0x3c),sizeof e->root);
+    /* Both current and previous transforms stay at the activation point. */
+    unsigned index=*(uint8_t*)(n+0x120);
+    if (index>1) return;
+    for (unsigned k=0;k<3;k++) {
+        memcpy(e->root+64*k,(void*)(n+0x7c+64*index),64);
+        memcpy(e->root+64*k+48,&e->origin,sizeof e->origin);
+    }
+    e->bones=count;
+    e->mesh=n;
+}
+static void __attribute__((sysv_abi)) rush_echo_draw(uintptr_t pl) {
+    RushActionFn normal=(RushActionFn)(image+0x451f10);
+    uintptr_t owner=*(uintptr_t*)(pl+0x6140);
+    if (!owner) { normal(pl); return; }
+    unsigned id=*(unsigned*)(owner+0x104);
+    if (!*(unsigned*)(pl+0x6414)) {
+        normal(pl);
+        /* Keep a short clip of this exact costume's authored idle animation,
+         * in bone space only. Never sample the caster's route or attacks. */
+        if (id<4 && *(unsigned*)(pl+0x5738)==1 && *(unsigned*)(pl+0xc4)==2) {
+            RushEcho *e=&rush_echo[id];
+            uintptr_t mesh=rush_echo_mesh(pl);
+            if (!mesh) return;
+            unsigned count=*(uint16_t*)(mesh+0x128);
+            uintptr_t src=*(uintptr_t*)(mesh+0x318);
+            if (!count || count>RUSH_BONES || !src) return;
+            if (e->history_mesh!=mesh || e->history_bones!=count) {
+                e->samples=e->first=0;
+                e->history_mesh=mesh; e->history_bones=count;
+            }
+            memcpy(e->idle[e->first],(void*)src,count*64);
+            e->first=(e->first+1)%40;
+            if (e->samples<40) ++e->samples;
+        }
+        return;
+    }
+    unsigned viewer=((RushViewSlot)(image+0x8a6440))();
+    if (viewer==id) {
+        normal(pl);
+        return;
+    }
+    if (id>=4 || viewer>=4) return;
+    RushEcho *e=&rush_echo[id];
+    uintptr_t mesh=rush_echo_mesh(pl);
+    uintptr_t local=((RushFighterFn)(image+0x8a6470))(viewer);
+    uintptr_t local_owner=local ? *(uintptr_t*)(local+0x6140) : 0;
+    if (local_owner && *(unsigned*)(local_owner+0x100)==*(unsigned*)(owner+0x100)) {
+        ((RushActionFn)(image+0x887690))(pl);
+        return;
+    }
+    if (e->player!=pl || !mesh || e->mesh!=mesh ||
+        e->bones!=*(uint16_t*)(mesh+0x128)) return;
+    /* This callback is on the fighter's render submission path. Preserve
+     * both simulation state and current animation. Submit the captured
+     * world transform and skin palette to the existing mesh pass. */
+    uintptr_t *palette=(uintptr_t*)(mesh+0x318);
+    uint16_t *flags=(uint16_t*)(mesh+0x2a4);
+    uintptr_t original=*palette;
+    if (!original) return;
+    unsigned char root[192];
+    memcpy(root,(void*)(mesh+0x3c),sizeof root);
+    memcpy((void*)(mesh+0x3c),e->root,sizeof root);
+    unsigned elapsed=10*rush_stop_hz;
+    unsigned left=*(unsigned*)(pl+0x6418);
+    elapsed=left<elapsed ? elapsed-left : 0;
+    unsigned char *pose=e->palette;
+    if (elapsed>3 && e->samples>=6 && e->history_mesh==mesh && e->history_bones==e->bones) {
+        unsigned period=2*(e->samples-1);
+        unsigned frame=(elapsed-4)%period;
+        if (frame>=e->samples) frame=period-frame;
+        pose=e->idle[(e->first+40-e->samples+frame)%40];
+    }
+    /* The engine queues the skin buffer for later GPU consumption.
+     * Keep the guest allocation and refresh it on the next true draw. */
+    memcpy((void*)original,pose,e->bones*64);
+    /* Keep effects attached to the real actor out of this draw. */
+    uintptr_t model=*(uintptr_t*)(pl+0x6158);
+    uintptr_t group=*(uintptr_t*)(model+0x58);
+    uint16_t *count=(uint16_t*)(group+0x20);
+    uint16_t saved_count=*count;
+    *count=1;
+    *flags&=~0x100u;
+    ((RushActionFn)(image+0x887690))(pl);
+    *count=saved_count;
+    *flags|=0x100u;
+    memcpy((void*)(mesh+0x3c),root,sizeof root);
+    if (!e->draws++) printf("Rush echo: slot %u, %u bones, %u idle frames at %.1f %.1f %.1f\n",
+                           id,e->bones,e->samples,e->origin.x,e->origin.y,e->origin.z);
+}
+/* The stock cast releases the current lock. Exclude its real actor ID
+ * during both candidate filtering and lock maintenance, including for CPU
+ * fighters. The local camera must never follow an unseen opponent. */
+static void __attribute__((ms_abi)) rush_echo_target(uint64_t query, uint64_t key,
+        uint64_t base,uint64_t unused,uint64_t *regs) {
+    (void)unused;
+    typedef int (__attribute__((sysv_abi)) *Check)(uintptr_t,unsigned);
+    if (rush_echo_enabled) {
+        for (unsigned i=0;i<4;i++) {
+            RushEcho *e=&rush_echo[i];
+            if (!e->player || e->key!=(unsigned)key || e->key==UINT32_MAX) continue;
+            uintptr_t owner=*(uintptr_t*)(query+0x18);
+            if (owner && *(unsigned*)(owner+0x100)!=e->team) {
+                regs[7]=0;
+                return;
+            }
+        }
+    }
+    regs[7]=(uint32_t)((Check)(base+0x3a5290))(query,(unsigned)key);
+}
+static void __attribute__((ms_abi)) rush_echo_end(uint64_t pl,uint64_t unused,
+        uint64_t base,uint64_t r14,uint64_t *regs) {
+    (void)unused;(void)base;(void)r14;(void)regs;
+    for (unsigned i=0;i<4;i++)
+        if (rush_echo[i].player==pl) rush_echo[i].player=0;
+}
+static void rush_echo_install(void) {
+    uintptr_t *draw=(uintptr_t*)(image+0x1f11480+0x258);
+    if (memcmp(image+0x3a524f,"\xe8\x3c\x00\x00\x00\x85\xc0",7) ||
+        memcmp(image+0x3a56de,"\xe8\xad\xfb\xff\xff\x85\xc0",7) ||
+        memcmp(image+0x454170,"\x55\x48\x89\xe5\x41\x57\x41\x56",8) ||
+        *draw!=(uintptr_t)image+0x451f10 ||
+        memcmp(image+0x451f10,"\x55\x48\x89\xe5\x53\x50\x48\x89\xfb\x83\xbb\x1c\x64\x00\x00",15) ||
+        memcmp(image+0x887690,"\x55\x48\x89\xe5\x41\x57\x41\x56\x41\x55",10) ||
+        memcmp(image+0x8a6440,"\x48\x8d\x05\x19\xe6\x7e\x01",7) ||
+        memcmp(image+0xa0d50b,"\x0f\x84\x85\x01\x00\x00\x48\x83\xbb\x18\x03",11)) {
+        puts("Rush echo: unsupported layout, keeping native erasure");
+        return;
+    }
+    if (!callback_thunk(image+0x454170,6,(const void*)rush_echo_end) ||
+        !callback_thunk_to(image+0x3a524f,0,(const void*)rush_echo_target,image+0x3a5254) ||
+        !callback_thunk_to(image+0x3a56de,0,(const void*)rush_echo_target,image+0x3a56e3)) {
+        puts("Rush echo: no callback space, keeping native erasure");
+        return;
+    }
+    *draw=(uintptr_t)rush_echo_draw;
+    rush_echo_enabled=1;
+    puts("Rush echo: Diavolo last-visible pose enabled");
+}
+
+static unsigned rush_r1_seen, rush_erased;
+static void rush_counter_reset(void) {
+    rush_r1_seen=runtime_pad_r1_presses();
+    rush_erased=0;
+}
+static void __attribute__((ms_abi)) rush_counter_tick(uint64_t manager,uint64_t unused,
+        uint64_t base,uint64_t r14,uint64_t *regs) {
+    (void)unused;(void)r14;(void)regs;
+    unsigned seq=runtime_pad_r1_presses();
+    int press=seq!=rush_r1_seen;
+    rush_r1_seen=seq;
+    unsigned *active=(unsigned*)(manager+0x48), *frozen=(unsigned*)(manager+0x58);
+    RushFighterFn fighter=(RushFighterFn)(base+0x8a6470);
+    if (!(active[0]|active[1]|active[2]|active[3])) {
+        rush_erased=0;
+        return;
+    }
+    for (unsigned id=0;id<4;id++) {
+        unsigned bit=1u<<id;
+        int request=press && id==0;
+        if (active[id] || (!frozen[id] && !(rush_erased&bit))) continue;
+        uintptr_t pl=fighter(id);
+        if (!pl) continue;
+        uintptr_t vt=*(uintptr_t*)pl;
+        /* CUSA04909 1.00: only the two Star Platinum and two The World
+         * implementations share the stop-manager contract. Dinosaur
+         * Diego, Part 1 Dio and story-only boss slots are excluded. */
+        unsigned entry=vt==base+0x1edd3b0 ? 0x3df900 :
+                       vt==base+0x1e7d400 ? 0x1d7710 :
+                       (vt==base+0x1e57b50 || vt==base+0x1f8cd50) ? 0x8c2c00 : 0;
+        int diavolo=vt==base+0x1f11480;
+        uintptr_t owner=*(uintptr_t*)(pl+0x6140);
+        if (!owner || *(unsigned*)(owner+0x104)!=id) continue;
+        int erasing=diavolo && *(int*)(pl+0x6414) && *(int*)(pl+0x6418)>0;
+        // The life update pauses while frozen. A caster whose stop has
+        // ended, or whose erasure just expired, can already cool down.
+        RushLock *lock=&rush_locks[id];
+        if (lock->owner==owner && lock->active && !erasing &&
+            ((rush_erased&bit) || (frozen[id] && rush_stop_seconds(base,pl))))
+            rush_start_cooldown(lock,id);
+        /* Frozen actors skip their life update. Keep the camera anchored
+         * to the real position through hit knockback and overlapping stops. */
+        if (rush_camera_live && frozen[id] && rush_lens.actors[id].stamp) {
+            RushPoint pos;
+            memcpy(&pos,(void*)(pl+0x80),sizeof pos);
+            RushSubject *a=&rush_lens.actors[id];
+            if (id && rush_echo_enabled && rush_echo[id].player==pl &&
+                rush_echo[id].team!=rush_lens.actors[0].team)
+                pos=rush_echo[id].origin;
+            rush_sample(&rush_lens,id,a->team,pos,a->hp,rush_now_ms());
+        }
+        if (!entry && !diavolo) continue;
+        if (rush_erased&bit) {
+            if (!erasing) {
+                rush_erased&=~bit;
+                if (!frozen[id]) {
+                    ((RushFreezeFn)(base+0x338bf0))(manager,id);
+                    if (frozen[id]) ((RushNoticeFn)(base+0x338d10))(manager,id,-1);
+                    printf("Rush counter: player %u erasure expired, frozen %u\n",id,frozen[id]);
+                }
+                continue;
+            }
+        }
+        if (!frozen[id]) continue;
+        if (!erasing) {
+            if (!request) continue;
+            uintptr_t life=*(uintptr_t*)(owner+0x358);
+            if (!life || !(*(float*)(life+0x18)>0)) continue;
+            if (lock->owner==owner && rush_locked(lock,id)) continue;
+            uintptr_t arr=*(uintptr_t*)(owner+0x6e8);
+            if (!arr || *(uintptr_t*)(owner+0x6f0)<arr+21*8 || *(unsigned*)(pl+0x6300)!=20) continue;
+            uintptr_t g=*(uintptr_t*)(arr+20*8);
+            if (!g || *(uintptr_t*)(g+0x78)!=owner || rush_draining(g)) continue;
+            if (entry) {
+                if (*(uintptr_t*)(vt+0x9b0)!=base+entry || !rush_stop_seconds(base,pl)) continue;
+                /* Use each character's own effects, drain, and stop type. */
+                rush_pending_stop[id].gauge=0;
+                ((RushActionFn)(base+entry))(pl);
+                printf("Rush counter: %s %u active %u frozen %u\n",
+                       entry==0x8c2c00?"Jotaro":entry==0x1d7710?"Diego":"DIO",
+                       id,active[id],frozen[id]);
+                continue;
+            }
+            if (*(int*)(pl+0x6414)) continue;
+            ((RushActionFn)(base+0x453dd0))(pl);
+            if (!*(int*)(pl+0x6414) || *(int*)(pl+0x6418)<=0) continue;
+            *(float*)(g+0x18)=*(float*)(g+0x20);
+        }
+        /* Erasure is local. Never mark Diavolo as a time-stop caster. */
+        ((RushFreezeFn)(base+0x338e50))(manager,id);
+        if (!frozen[id]) {
+            ((RushFreezeFn)(base+0x338f50))(manager,id);
+            rush_erased|=bit;
+            printf("Rush counter: Diavolo %u moving, %d ticks of erasure remaining\n",id,*(int*)(pl+0x6418));
+        }
+    }
+}
+static void rush_counter_install(void) {
+    if (memcmp(image+0x3386e0,"\x55\x48\x89\xe5\x41\x56\x53\x48\x89\xfb\x83\x7b\x48\x00",14) ||
+        memcmp(image+0x8a6470,"\x55\x48\x89\xe5\xe8\xa7\x7c\xbf\xff",9) ||
+        memcmp(image+0x3df94d,"\xe8\xbe\x8e\xf5\xff",5) ||
+        memcmp(image+0x1d775d,"\xe8\xae\x10\x16\x00",5) ||
+        memcmp(image+0x8c2c3b,"\xe8\xd0\x5b\xa7\xff",5) ||
+        memcmp(image+0x453dd0,"\xbe\x01\x00\x00\x00\xe9\x06\x00\x00\x00",10) ||
+        memcmp(image+0x338c9c,"\x49\x63\xc7\x48\x8b\x4d\xd0\xc7\x44\x81\x58",11) ||
+        memcmp(image+0x338edc,"\x49\x63\xc7\x48\x8b\x4d\xd0\xc7\x44\x81\x58",11) ||
+        memcmp(image+0x338f50,"\x55\x48\x89\xe5\x41\x57\x41\x56\x53",9) ||
+        memcmp(image+0x338d10,"\x55\x48\x89\xe5\x41\x57\x41\x56\x53",9) ||
+        !callback_thunk(image+0x3386e0,6,(const void*)rush_counter_tick)) {
+        puts("Rush counter: unsupported manager, keeping stock behavior");
+        return;
+    }
+    puts("Rush counter: DIO, both Jotaros, The World Diego and Diavolo R1 enabled during time stop");
+}
+/* The EU Flash Burst spends the full 2,000-point meter. A Flash Cancel
+ * spends only one stock. Change the native rate for a full spend only,
+ * so pause and time stop suspend recharge just like the other meters. */
+typedef struct {
+    uintptr_t gauge;
+    float last, normal, accelerated;
+    int charging;
+} RushBurst;
+static RushBurst rush_bursts[4];
+static int rush_balance;
+static void rush_flash_tick(unsigned id, uintptr_t owner, uintptr_t base) {
+    uintptr_t meter=*(uintptr_t*)(owner+0x368);
+    if (!meter || *(uintptr_t*)meter!=base+0x1f5c940 ||
+        *(uintptr_t*)(meter+0x78)!=owner) return;
+    float amount=*(float*)(meter+0x18), max=*(float*)(meter+0x1c);
+    float *rate=(float*)(meter+0x88);
+    if (max!=2000.f || !(amount>=0 && amount<=max) || !(*rate>0 && *rate<100)) return;
+    RushBurst *b=&rush_bursts[id];
+    if (b->gauge!=meter) *b=(RushBurst){meter,amount,*rate,0,0};
+    if (b->charging && (amount>=max || amount+1.f<b->last || *rate!=b->accelerated)) {
+        if (*rate==b->accelerated) *rate=b->normal;
+        b->charging=0;
+        printf("Rush Flash: slot %u recharge ended at %.1f\n",id,amount);
+    }
+    if (!b->charging && b->last>=max-1.f && amount<max*.05f) {
+        b->normal=*rate;
+        unsigned ticks=30*rush_stop_hz-(amount>0);
+        /* Small roundoff allowance prevents landing just below full. */
+        *rate=b->accelerated=(max-amount+.15f)/ticks;
+        b->charging=1;
+        printf("Rush Flash: slot %u, 30 seconds, %.5f per active tick\n",id,*rate);
+    }
+    b->last=amount;
+}
+static void __attribute__((ms_abi)) rush_life_init(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)unused; (void)slot; (void)result;
+    uintptr_t life=regs[0];
+    if (!life || *(uintptr_t*)life!=base+0x1f5ca00) return;
+    uintptr_t owner=*(uintptr_t*)(life+0x78);
+    if (!owner) return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    float *hp=runtime_callback_xmm(regs,0);
+    if (id>=4 || !(*hp>0)) return;
+    if (!id) { rush_lens=(RushLens){0}; rush_counter_reset(); }
+    rush_echo[id].player=rush_echo[id].history_mesh=0;
+    rush_echo[id].samples=rush_echo[id].first=0;
+    rush_locks[id]=(RushLock){0};
+    rush_pending_stop[id].gauge=0;
+    float initial=*hp;
+    rush_bursts[id]=(RushBurst){0};
+    *hp=rot_life(id,rush_balance ? initial*2.0f : initial);
+    printf("Rush HP: player %u, %.0f -> %.0f\n",id,initial,*hp);
+}
+static void __attribute__((ms_abi)) rush_life_tick(uint64_t life, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)slot; (void)result; (void)regs;
+    uintptr_t owner=*(uintptr_t*)(life+0x78);
+    if (!owner) return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    if (id>=4) return;
+    unsigned active_member=*(unsigned*)(owner+0xb0);
+    uintptr_t actor=active_member<12 ? *(uintptr_t*)(owner+0x50+8*active_member) : 0;
+    float *current=(float*)(life+0x18);
+    if (*(uintptr_t*)(owner+0x358)==life) {
+        if (rush_balance) rush_flash_tick(id,owner,base);
+        *current=rot_tick(id,*current,rush_stop_hz,actor ? *(unsigned*)(actor+0x5738) : 0,actor ? (float*)(actor+0x80) : NULL);
+    }
+    if (rush_camera_live) {
+        unsigned index=*(unsigned*)(owner+0xb0);
+        if (index<12) {
+            uintptr_t player=*(uintptr_t*)(owner+0x50+index*8);
+            if (player) {
+                RushPoint pos;
+                memcpy(&pos,(void*)(player+0x80),sizeof pos);
+                if (id && rush_echo_enabled && rush_echo[id].player==player &&
+                    rush_echo[id].team!=rush_lens.actors[0].team)
+                    pos=rush_echo[id].origin;
+                rush_sample(&rush_lens,id,*(unsigned*)(owner+0x100),pos,
+                            *(float*)(life+0x18),rush_now_ms());
+            }
+        }
+    }
+    RushLock *lock=&rush_locks[id];
+    if (lock->owner!=owner || (!lock->until_ms && !lock->active)) return;
+    if (lock->active) {
+        unsigned idx=*(unsigned*)(owner+0xb0);
+        if (idx>=12) return;
+        uintptr_t pl=*(uintptr_t*)(owner+0x50+idx*8);
+        if (!pl) return;
+        if (rush_time_kind(base,pl)==10) {
+            if (*(int*)(pl+0x6414) && *(int*)(pl+0x6418)>0) return;
+        } else {
+            uintptr_t arr=*(uintptr_t*)(owner+0x6e8);
+            if (!arr || *(uintptr_t*)(owner+0x6f0)<arr+21*8) return;
+            uintptr_t q=*(uintptr_t*)(arr+20*8);
+            if (q && rush_draining(q)) return;
+        }
+        rush_start_cooldown(lock,id);
+    } else (void)rush_locked(lock,id);
+}
+static void __attribute__((ms_abi)) rush_recast(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)unused; (void)slot; (void)result;
+    int ticks=(int)*runtime_callback_xmm(regs,0);
+    unsigned kind=rush_time_kind(base,regs[0]);
+    if (kind==5 || kind==9) {
+        /* Half strength at the 15 s unlock, full strength after 30 s
+         * of passive charge. The lock is independent of the gauge. */
+        ticks=30*(int)rush_stop_hz;
+        printf("Rush buildup: %d ticks at %u Hz\n",ticks,rush_stop_hz);
+    } else if (kind==10) ticks=15*(int)rush_stop_hz;
+    else if (ticks>5*(int)rush_stop_hz) ticks=5*(int)rush_stop_hz;
+    regs[7]=(uint32_t)ticks;
+}
+static void __attribute__((ms_abi)) rush_erasure(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)unused; (void)slot; (void)base; (void)result;
+    uintptr_t pl=regs[0], owner=*(uintptr_t*)(pl+0x6140);
+    if (!owner) return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    if (id<4 && *(int*)(pl+0x6414)) {
+        rush_locks[id]=(RushLock){owner,1,0,0};
+        rush_echo_begin(id,pl);
+        *runtime_callback_xmm(regs,0)=(float)((10+rot_bonus(id,1))*rush_stop_hz);
+    }
+}
+
+static void __attribute__((ms_abi)) rush_stop_check(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)unused; (void)slot; (void)result;
+    uintptr_t gauge=regs[7];
+    regs[7]=*(float*)(gauge+0x18)>=*(float*)(gauge+0x1c);
+    unsigned kind=rush_time_kind(base,regs[0]);
+    if (!kind) return;
+    uintptr_t owner=*(uintptr_t*)(gauge+0x78);
+    if (!owner) return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    if (id>=4) return;
+    RushLock *lock=&rush_locks[id];
+    int blocked=lock->owner==owner && rush_locked(lock,id);
+    if (blocked && lock->until_ms && !lock->blocked) {
+        lock->blocked=1;
+        printf("Rush cooldown: player %u locked\n",id);
+    }
+    regs[7]=!blocked && !rush_draining(gauge);
+}
+
+/* Snapshot at the actual spend. Eligibility can be polled repeatedly
+ * during the windup, and the meter can already be recharging by release. */
+static void __attribute__((ms_abi)) rush_stop_spend(uint64_t owner, uint64_t slot,
+        uint64_t base, uint64_t result, uint64_t *regs) {
+    (void)base; (void)result;
+    if (!owner || slot!=20) return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    uintptr_t gauge=regs[7];
+    if (id<4 && gauge && *(uintptr_t*)(gauge+0x78)==owner) {
+        rush_pending_stop[id].gauge=gauge;
+        rush_pending_stop[id].charge=*(float*)(gauge+0x18);
+    }
+}
+
+static unsigned rush_meter_seconds(uintptr_t base, uintptr_t gauge) {
+    uintptr_t owner=*(uintptr_t*)(gauge+0x78);
+    if (!owner) return 0;
+    unsigned idx=*(unsigned*)(owner+0xb0);
+    if (idx>=12) return 0;
+    unsigned sec=rush_stop_seconds(base,*(uintptr_t*)(owner+0x50+idx*8));
+    return sec ? sec+rot_bonus(*(unsigned*)(owner+0x104),0) : 0;
+}
+
+static void __attribute__((ms_abi)) rush_stop_start(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t gauge, uint64_t *regs) {
+    (void)unused; (void)slot;
+    unsigned seconds=rush_meter_seconds(base,gauge);
+    if (!seconds) return;
+    uintptr_t owner=*(uintptr_t*)(gauge+0x78);
+    unsigned id=*(unsigned*)(owner+0x104);
+    if (id>=4) return;
+    /* Countering an opposing stop can go straight to activation without
+     * the normal windup/spend. Read the live meter before its refill. */
+    int direct=rush_pending_stop[id].gauge!=gauge;
+    float charge=direct ? *(float*)(gauge+0x18) : rush_pending_stop[id].charge;
+    if (direct) printf("Rush time stop: direct activation for player %u\n",id);
+    rush_pending_stop[id].gauge=0;
+    float *value=runtime_callback_xmm(regs,0);
+    float max=*value;
+    if (!(max>0 && charge>=0 && charge<=max)) return;
+    float fraction=charge/max;
+    rush_locks[id]=(RushLock){owner,1,0,0};
+    float duration=seconds*fraction;
+    if (duration<1.0f) duration=1.0f;
+    /* The stock drain uses the saved maximum. Adjust only the amount
+     * remaining, keeping the normal end event and effect cleanup. */
+    *value=max*(duration/seconds);
+    printf("Rush time stop: player %u, charge %.1f%%, %.3f s of %u s\n",
+           id,100.0f*fraction,duration,seconds);
+}
+
+static void __attribute__((ms_abi)) rush_stop_duration(uint64_t unused, uint64_t slot,
+        uint64_t base, uint64_t gauge, uint64_t *regs) {
+    (void)unused; (void)slot;
+    unsigned seconds=rush_meter_seconds(base,gauge);
+    if (seconds) *runtime_callback_xmm(regs,0)=(float)(seconds*rush_stop_hz);
+}
+
+/* EU 1.00 Dual Heat Attack cut-ins. Both attachment tables only contain
+ * dmy_main01 and dmy_sub01. A third teammate previously selected a null
+ * name. Keep the game's existing fallback to the main anchor for all
+ * indices outside [0, 2), in both the lead and supporting animations. */
+static void odyssey_cutin_install(uint64_t size) {
+    static const unsigned sites[]={0x4e0d05,0x4e1735};
+    static const unsigned names[]={0x1feede0,0x1feee20};
+    if (size<0x1feee38) return;
+    for (int i=0;i<2;i++) {
+        unsigned char *p=image+sites[i];
+        int32_t displacement;
+        memcpy(&displacement,p+13,4);
+        if (memcmp(p,"\x31\xc9\x48\x83\xfb\x02\x48\x0f\x4e\xcb\x48\x8d\x15",13) ||
+            sites[i]+17+displacement!=names[i] ||
+            memcmp(p+17,"\x48\x8b\x34\xca\x48\x89\xc7\xe8",8)) {
+            puts("Odyssey: unrecognized cut-in layout");
+            return;
+        }
+    }
+    for (int i=0;i<2;i++) image[sites[i]+8]=0x42; /* cmovle -> cmovb */
+    puts("Odyssey: both Dual Heat cut-in lookups bounded to two anchors");
+}
+static void rush_stop_install(uint64_t size) {
+    const char *opt=getenv("BB_RUSH_TIME_STOP"), *mode=getenv("BB_ODYSSEY");
+    rush_balance=opt && *opt=='1';
+    if (!rush_balance && (!mode || *mode!='1')) return;
+    static const unsigned spend[]={0x13fe7c,0x1d1cea,0x3de1fe};
+    if (size<0x22af8a8 ||
+        memcmp(image+0x519b28,"\xc5\xfa\x11\x45\xec\xc5\xfa\x11\x43\x1c\xc5\xfa\x11\x43\x18",15) ||
+        memcmp(image+0x519d4d,"\xc5\xfa\x10\x43\x18\xc5\xfa\x11\x45\xe4",10) ||
+        (rush_balance && (memcmp(image+0x88e50a,"\xc5\xfa\x2c\xc0\xb9",5) ||
+        memcmp(image+0x88e513,"\x39\xc8\x0f\x4f\xc1\x48\x83\xc4\x08\x5b\x5d\xc3",12))) ||
+        memcmp(image+0x88b717,"\xe8\x54\x18\xc1\xff\x48\x85\xc0\x74\x0c\x48\x89\xc7\x5b\x41\x5e\x5d\xe9\x53\xd5\xc8\xff\x44\x89\xf0\x5b\x41\x5e\x5d\xc3",30) ||
+        memcmp(image+0x338879,"\xc4\xc1\x7a\x10\x46\x1c\xc5\xfa\x11\x45\xcc\xc4\xc1\x7a\x11\x46\x18\x49\x8b\x07\x4c\x89\xff\xff\x90\xc8\x09\x00\x00",29) ||
+        memcmp(image+0x338896,"\xc5\xfa\x10\x4d\xcc\xc5\xf2\x5e\xc0",9) ||
+        memcmp(image+0x453e02,"\x48\x8d\x35\x2b\xba\xc4\x01\xe8\x02\x3f\x39\x00\xc5\xfa\x2c\xc0\x89\x83\x18\x64\x00\x00",22) ||
+        memcmp(image+0x10228b0,"\xc5\xfa\x10\x87\x50\x64\x00\x00\xc3",9) ||
+        memcmp(image+0xf39a00,"\xc5\xfa\x10\x87\x1c\x64\x00\x00\xc3",9) ||
+        memcmp(image+0xf448a0,"\xc5\xfa\x10\x87\x18\x64\x00\x00\xc3",9) ||
+        memcmp(image+0x499640,"\x8b\x87\xb0\x00\x00\x00\x48\x8b\x44\xc7\x50\xc3",12))
+        goto unsupported;
+    for (unsigned i=0;i<3;i++)
+        if (memcmp(image+spend[i],"\xc5\xfa\x10\x40\x20\xc5\xfa\x11\x40\x18",10))
+            goto unsupported;
+    const char *rate=getenv("BB_RUSH_FIXED_FPS");
+    rush_stop_hz=rate ? atoi(rate) : 30;
+    if (rush_stop_hz<30 || rush_stop_hz>120) goto unsupported;
+    if (!callback_thunk(image+0x519b28,5,(const void*)rush_life_init) ||
+        !callback_thunk(image+0x519d4d,5,(const void*)rush_life_tick)) goto rollback;
+    if (!mode || *mode=='1') odyssey_cutin_install(size);
+    if (!rush_balance) {
+        puts("Odyssey: original battle rules");
+        return;
+    }
+    for (unsigned i=0;i<3;i++)
+        if (!callback_thunk(image+spend[i],5,(const void*)rush_stop_spend)) goto rollback;
+    if (!callback_thunk(image+0x453e0e,10,(const void*)rush_erasure) ||
+        !callback_thunk_to(image+0x88e50a,0,(const void*)rush_recast,image+0x88e518) ||
+        !callback_thunk(image+0x338884,6,(const void*)rush_stop_start) ||
+        !callback_thunk(image+0x338896,5,(const void*)rush_stop_duration) ||
+        !callback_thunk_to(image+0x88b721,0,(const void*)rush_stop_check,image+0x88b730))
+        goto rollback;
+    rush_camera_install();
+    rush_counter_install();
+    rush_echo_install();
+    printf("Rush time stop: DIO/Diego 1-9 s, Jotaro 1-5 s, Diavolo 10 s, 15 s cooldown, 2x HP, Flash Burst 30 s (%u Hz)\n",rush_stop_hz);
+    return;
+rollback:
+    memcpy(image+0x519b28,"\xc5\xfa\x11\x45\xec",5);
+    memcpy(image+0x519d4d,"\xc5\xfa\x10\x43\x18",5);
+    if (!rush_balance) goto unsupported;
+    memcpy(image+0x453e0e,"\xc5\xfa\x2c\xc0\x89\x83\x18\x64\x00\x00",10);
+    memcpy(image+0x88e50a,"\xc5\xfa\x2c\xc0\xb9",5);
+    for (unsigned i=0;i<3;i++) memcpy(image+spend[i],"\xc5\xfa\x10\x40\x20",5);
+    memcpy(image+0x338884,"\xc4\xc1\x7a\x11\x46\x18",6);
+    memcpy(image+0x338896,"\xc5\xfa\x10\x4d\xcc",5);
+unsupported:
+    fprintf(stderr,"Rush time stop: keeping original behavior, unsupported layout\n");
+}
+
 static void install_game_callbacks(Segment *segments, uint64_t ns, uint64_t image_size) {
     size_t count=0, look_count=0, menu_count=0;
     const RuntimeGuestCallback *callbacks=runtime_guest_callbacks(&count);
@@ -2700,7 +3614,9 @@ int main(int argc, char **argv) {
         uint64_t image_end=0;
         for (uint64_t s=0;s<ns;++s) if (segments[s].address+segments[s].size>image_end) image_end=segments[s].address+segments[s].size;
         guest_image_size=image_end;
-        printf("Game patches: none (game profile %s)\n",runtime_game_profile_name());
+        rush_style_action(image,image_end);
+        rush_stop_install(image_end);
+        rush_fixed_cap(image,image_end);
     } else {
         uint64_t image_end=0;
         for (uint64_t s=0;s<ns;++s) if (segments[s].address+segments[s].size>image_end) image_end=segments[s].address+segments[s].size;

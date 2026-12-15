@@ -177,6 +177,12 @@ private:
     std::unique_ptr<FrameGenerator> frame_generator;
     /// The game's picture before its UI, through the same passes as the frame.
     Frame hudless_frame{};
+    Frame rush_history{}, rush_grid{};
+    vk::UniqueDescriptorSetLayout rush_set;
+    vk::UniquePipelineLayout rush_layout;
+    vk::UniquePipeline rush_pipe;
+    vk::UniqueSampler rush_sampler;
+    void RushFrames(Frame*, vk::CommandBuffer);
     std::chrono::steady_clock::time_point last_game_present{};
     std::atomic<double> game_frame_ms{16.7}; ///< written by the present thread
 

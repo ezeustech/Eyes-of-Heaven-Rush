@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/debug.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "common/elf_info.h"
 #include "common/io_file.h"
 #include "common/path_util.h"
@@ -230,6 +231,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     rasterizer->GetUpscaler().SetFrameGenerator(frame_generator.get());
 }
 
+#include "rush_motion.inl"
+
 Presenter::~Presenter() {
     rasterizer->GetUpscaler().SetFrameGenerator(nullptr);
 
@@ -250,6 +253,11 @@ Presenter::~Presenter() {
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
         device.destroyFence(frame.present_done);
+    }
+    DestroyGenerated(&rush_grid);
+    if (rush_history.image) {
+        device.destroyImageView(rush_history.image_view);
+        vmaDestroyImage(instance.GetAllocator(), rush_history.image, rush_history.allocation);
     }
     if (hudless_frame.image) {
         vmaDestroyImage(instance.GetAllocator(), hudless_frame.image, hudless_frame.allocation);
@@ -935,6 +943,10 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
                 hudless, hudless_view, frame->width, frame->height, outputs);
         }
     }
+    static const bool rush = std::getenv("BB_RUSH_INTERPOLATE") && std::getenv("BB_RUSH_INTERPOLATE")[0]=='1';
+    if (rush && !frame->is_hdr && !frame_generator->Wanted() &&
+        FrameGenerator::ColorFormat==vk::Format::eR8G8B8A8Unorm)
+        RushFrames(frame,cmdbuf);
     g_frame_gen_shown.store(frame->generated_count, std::memory_order_relaxed);
     if (frame_dump) {
         // The presented image as the swapchain blit reads it (General after the pass), and

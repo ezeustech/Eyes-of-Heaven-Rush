@@ -74,7 +74,7 @@ typedef struct {
     uint32_t mp3_header, mp3_channels, mp3_rate, mp3_bitrate, mp3_frame_samples;
 } Instance;
 typedef struct { int used, registered[24]; Instance instances[MAX_INSTANCES+1]; } Context;
-typedef struct { int used, context, canceled; } Batch;
+typedef struct { uint32_t token, context; int used; } Batch;
 
 static pthread_mutex_t lock=PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static Context *contexts[MAX_CONTEXTS+1];
@@ -594,6 +594,8 @@ static ABI int32_t ajm_finalize(uint32_t id) {
         if (c->instances[i].handle) Atrac9ReleaseHandle(c->instances[i].handle);
         mp3_release(&c->instances[i]);
     }
+    for (int i=0;i<MAX_BATCHES;++i)
+        if (batches[i].context==id) batches[i].used=0;
     free(c); contexts[id]=NULL;
     pthread_mutex_unlock(&lock);
     return 0;
@@ -669,23 +671,41 @@ static ABI int32_t ajm_batch_start(uint32_t id, unsigned char *buffer, uint32_t 
         }
         run_job(c,payload(chunk.word),&job);
     }
-    batches[slot]=(Batch){1,(int)id,0};
+    /* A retiring NUS3 voice waits again on its last batch. A slot alone
+       lets that stale wait consume a different voice's completion, leaving
+       the new decoder polling until another job happens to reuse the slot.
+       Keep the slot in the low bits of token-1 and advance its generation
+       even across context teardown. All operations hold lock. */
+    Batch *b=&batches[slot];
+    if (!b->token || b->token>INT32_MAX-MAX_BATCHES)
+        b->token=(uint32_t)slot+1;
+    else b->token+=MAX_BATCHES;
+    b->context=id;
+    b->used=1;
     ++batches_run;
-    *out=(uint32_t)slot+1;
+    *out=b->token;
     pthread_mutex_unlock(&lock);
     return 0;
 }
+static int32_t batch_status(uint32_t id, uint32_t token, int consume) {
+    if (!context(id)) return ERR_INVALID_CONTEXT;
+    if (!token) return ERR_INVALID_BATCH;
+    Batch *b=&batches[(token-1)%MAX_BATCHES];
+    if (!b->used || b->context!=id || b->token!=token) return ERR_INVALID_BATCH;
+    if (consume) b->used=0;
+    return 0;
+}
 static ABI int32_t ajm_batch_wait(uint32_t id, uint32_t batch, uint32_t timeout, BatchError *error) {
-    (void)timeout; (void)error;
+    (void)error;
     pthread_mutex_lock(&lock);
-    int32_t r=!context(id) ? ERR_INVALID_CONTEXT : !batch || batch>MAX_BATCHES || !batches[batch-1].used ? ERR_INVALID_BATCH : 0;
-    if (!r) { if (batches[batch-1].canceled) r=ERR_CANCELLED; batches[batch-1].used=0; }
+    int32_t r=batch_status(id,batch,1);
+    if (r && ajm_trace()) printf("Audio trace: stale batch %u timeout %u\n",batch,timeout);
     pthread_mutex_unlock(&lock);
     return r;
 }
 static ABI int32_t ajm_batch_cancel(uint32_t id, uint32_t batch) {
     pthread_mutex_lock(&lock);
-    int32_t r=!context(id) ? ERR_INVALID_CONTEXT : !batch || batch>MAX_BATCHES || !batches[batch-1].used ? ERR_INVALID_BATCH : 0;
+    int32_t r=batch_status(id,batch,0);
     pthread_mutex_unlock(&lock);
     return r; /* already processed at submission: nothing to cancel */
 }

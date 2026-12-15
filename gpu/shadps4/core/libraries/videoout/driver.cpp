@@ -62,6 +62,7 @@ extern "C" volatile int runtime_movie_starts; // src/probe.c patch_movie_start: 
 // time from the build), and not while a movie plays (the intro logos when they are not skipped): the games time
 // their movies by the vblank (the 60 Hz movie display below), so from the movie manager's Start until 300 ms after its
 // last picture the configured rate runs, then the boost goes on until the title. BB_BOOT_VBLANK_HZ=<hz>: another rate.
+extern "C" int odyssey_preparing();
 static u32 BootVblankHz() {
     static const u32 hz = [] {
         // Uncharted's boot only (its title is found by the menu mouse hooks; another game may pace its logic or movies
@@ -1095,15 +1096,20 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // bbport: fast boot (BootVblankBoost): the boosted ticks run on a timer of their own
     const std::chrono::nanoseconds boot_period(1000000000 / std::max<u32>(BootVblankHz(), 1));
     Common::AccurateTimer boot_timer{boot_period};
+    // Fast-forward only automated roster and stage navigation. Never touch
+    // the match clock, title, player-controlled menus or cinematic timing.
+    constexpr std::chrono::nanoseconds odyssey_period{1000000000 / 360};
+    Common::AccurateTimer odyssey_timer{odyssey_period};
     Common::AccurateTimer& vblank_timer = timer;
 
     while (!token.stop_requested()) {
         BbThreads::SampleCore(BbThreads::CorePresent);
         const bool boot_boost =
             BootVblankBoost(main_port.is_open, MovieActive(std::chrono::steady_clock::now()));
-        Common::AccurateTimer& timer = boot_boost ? boot_timer : vblank_timer;
+        const bool preparing = odyssey_preparing();
+        Common::AccurateTimer& timer = preparing ? odyssey_timer : (boot_boost ? boot_timer : vblank_timer);
         timer.Start();
-        const auto tick_deadline = std::chrono::steady_clock::now() + (boot_boost ? boot_period : vblank_period);
+        const auto tick_deadline = std::chrono::steady_clock::now() + (preparing ? odyssey_period : boot_boost ? boot_period : vblank_period);
 
         if (DebugState.IsGuestThreadsPaused()) {
             DrawLastFrame();
@@ -1136,7 +1142,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             }
             next_movie_vblank = std::max(next_movie_vblank + movie_period, now - movie_period);
         }
-        const bool flip_slot = movie || !frame_limit || boot_boost || now >= next_flip;
+        const bool flip_slot = preparing || movie || !frame_limit || boot_boost || now >= next_flip;
         // bbport: while the game's threads are frozen (preparation page/hold) its clocks stand still
         // (runtime_kernel.c) and so do its vblanks: no count step and no events, so it resumes without a jump. A
         // host tick count paces the frames here meanwhile (the frozen vblank count would stall them).

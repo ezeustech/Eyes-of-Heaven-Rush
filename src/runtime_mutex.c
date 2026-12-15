@@ -1,4 +1,4 @@
-/* Linux pthread-backed opaque PS4 mutex handles. No guest threads yet. */
+/* PS4 mutex handles backed by host pthreads. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include <stdio.h>
@@ -8,7 +8,16 @@
 #include <errno.h>
 #include <time.h>
 typedef struct { int type; } GuestAttr;
-typedef struct { pthread_mutex_t native; } GuestMutex;
+/* libc.prx marks allocator mutexes with "flags |= 0x100" at handle+0x20
+ * immediately after scePthreadMutexInit (CUSA04909 1.00: 0x4a044b0 and
+ * 0x4a05887). On Windows pthread_mutex_t alone is only a pointer. Give
+ * the guest its own zeroed fields, separate from the host lock on all OSes. */
+typedef struct {
+    unsigned char reserved[0x20];
+    uint32_t flags;
+    pthread_mutex_t native;
+} GuestMutex;
+_Static_assert(offsetof(GuestMutex, flags) == 0x20, "PS4 mutex flags offset");
 static size_t created, locks, unlocks;
 static int32_t orbis_error(int e) {
     if (!e) return 0;
@@ -48,7 +57,7 @@ static ABI int32_t mutex_init(GuestMutex **out, GuestAttr **attr, const char *na
     if (!out || (attr && !*attr)) return orbis_error(EINVAL);
     int type = attr ? (*attr)->type : 1;
     if (type < 1 || type > 4) return orbis_error(EINVAL);
-    GuestMutex *mutex = malloc(sizeof(*mutex));
+    GuestMutex *mutex = calloc(1, sizeof(*mutex));
     if (!mutex) return orbis_error(ENOMEM);
     pthread_mutexattr_t native_attr;
     int e = pthread_mutexattr_init(&native_attr);

@@ -1,0 +1,81 @@
+#version 450
+// Block matches between consecutive composed SDR frames. Motion is in source pixels.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D prevTex;
+layout(binding=1) uniform sampler2D currTex;
+layout(rgba8,binding=2) uniform image2D flow;
+layout(rgba8,binding=3) uniform writeonly image2D p25;
+layout(rgba8,binding=4) uniform writeonly image2D p50;
+layout(rgba8,binding=5) uniform writeonly image2D p75;
+layout(push_constant) uniform Mode { int phase; };
+shared float scores[64];
+shared vec2 best;
+float cost(vec2 center, vec2 v, vec2 px) {
+    float err=0;
+    for(int j=-3;j<=3;j+=2)
+    for(int i=-3;i<=3;i+=2) {
+        vec2 p=center+vec2(i,j)*1.5;
+        vec3 a=textureLod(prevTex,(p-v*0.5)*px,0).rgb;
+        vec3 b=textureLod(currTex,(p+v*0.5)*px,0).rgb;
+        err+=dot(abs(a-b),vec3(.25,.55,.2));
+    }
+    return err/16.0+length(v)*.00045;
+}
+vec4 synth(vec2 uv,vec2 vel,float t,vec3 a,vec3 b,float confidence) {
+    vec3 left=textureLod(prevTex,uv-t*vel,0).rgb;
+    vec3 right=textureLod(currTex,uv+(1.0-t)*vel,0).rgb;
+    float residual=length(left-right);
+    float delta=length(a-b);
+    float weight=confidence*smoothstep(.015,.095,delta)*(1.-smoothstep(.08,.46,residual));
+    // Avoid smearing stationary UI and hard cuts when matches are poor.
+    float fade=mix(t,step(.5,t),smoothstep(.36,1.05,delta));
+    return vec4(mix(mix(a,b,fade),mix(left,right,t),weight),1);
+}
+void main() {
+    ivec2 pos=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size=textureSize(currTex,0);
+    vec2 px=1./vec2(size);
+    if(phase==0) {
+        uint lane=gl_LocalInvocationIndex;
+        vec2 center=vec2(gl_WorkGroupID.xy)*8.+4.;
+        if(lane==0) best=vec2(0);
+        barrier();
+        for(int pass=0;pass<3;pass++) {
+            int side=pass==0?7:5;
+            float scale=pass==0?8.:(pass==1?3.:1.);
+            int id=int(lane);
+            vec2 d=vec2(id%side-side/2,id/side-side/2)*scale;
+            vec2 candidate=best+d;
+            scores[lane]=id<side*side?cost(center,candidate,px):100.;
+            barrier();
+            if(lane==0) {
+                int win=side*side/2;
+                for(int k=0;k<side*side;k++)
+                    if(scores[k]<scores[win]) win=k;
+                best+=vec2(win%side-side/2,win/side-side/2)*scale;
+                if(pass==2)imageStore(flow,ivec2(gl_WorkGroupID.xy),
+                    vec4((best+128.)/255.,1.-smoothstep(.035,.175,scores[win]),1.));
+            }
+            barrier();
+        }
+        return;
+    }
+    if(any(greaterThanEqual(pos,size)))return;
+    vec2 uv=(vec2(pos)+.5)*px;
+    vec3 a=texelFetch(prevTex,pos,0).rgb,b=texelFetch(currTex,pos,0).rgb;
+    vec2 grid=(vec2(pos)+.5)/8.-.5;
+    vec2 v=vec2(0);float w=0;
+    for(int i=0;i<4;i++){
+        ivec2 q=ivec2(floor(grid))+ivec2(i%2,i/2);
+        vec3 m=imageLoad(flow,clamp(q,ivec2(0),imageSize(flow)-1)).rgb;
+        vec2 factor=1.-abs(vec2(q)-grid);
+        float weight=m.z*factor.x*factor.y;
+        v+=(m.xy*255.-128.)*weight;
+        w+=weight;
+    }
+    v=v/max(.001,w)*px;
+    float c=smoothstep(.04,.55,w);
+    imageStore(p25,pos,synth(uv,v,.25,a,b,c));
+    imageStore(p50,pos,synth(uv,v,.50,a,b,c));
+    imageStore(p75,pos,synth(uv,v,.75,a,b,c));
+}

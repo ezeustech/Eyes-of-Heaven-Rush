@@ -108,6 +108,7 @@ extern "C" float runtime_mouse_camera_vertical(void);
 extern "C" void runtime_mouse_camera_vertical_set(float v);
 extern "C" int runtime_dev_text_shown(void);  // runtime_pad.c: developer text 1 shown, 0 hidden, -1 no developer mode
 
+#include "rotation_overlay.inl"
 namespace BbOverlay {
 
 namespace {
@@ -1462,7 +1463,12 @@ void FpsCounter() {
     // bbport: low latency mode: "Reflex" or "Anti-Lag 2" at the end while it is on.
     const char* latency = Vulkan::LowLatency::Name();
     const float shown_fps = frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f;
-    if (s.frame_gen != BbSettings::FrameGenOff && shown_fps > game_fps * 1.2f) {
+    static const bool rush_motion = std::getenv("BB_RUSH_INTERPOLATE") &&
+                                    std::getenv("BB_RUSH_INTERPOLATE")[0]=='1';
+    if (rush_motion && shown_fps > game_fps * 1.2f) {
+        ImGui::TextColored(second_line, "%.0f displayed FPS   Motion 4x%s%s",
+                           shown_fps, latency ? "  " : "", latency ? latency : "");
+    } else if (s.frame_gen != BbSettings::FrameGenOff && shown_fps > game_fps * 1.2f) {
         ImGui::TextColored(second_line, "%s %s  FG %dx %.0f%s%s", CounterUpscalerName(s.upscaler),
                             ShortRenderText(),
                             s.frame_gen == BbSettings::FrameGenDlss ? s.frame_gen_multiplier.load()
@@ -2192,6 +2198,7 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
                                        int(bb_font_ja_ttf_end - bb_font_ja_ttf), 18.0f, &ja_config);
     }
 
+    Rotation::initType(io);
     const vk::Instance vk_instance = instance.GetInstance();
     ImGui_ImplVulkan_LoadFunctions(
         instance.ApiVersion(),
@@ -2696,7 +2703,7 @@ void ShaderPreparation() {
 }
 
 bool Visible() {
-    return initialized && (menu_open || text_entry_active || choice_active || BbSettings::Get().show_fps ||
+    return initialized && (Rotation::visible || menu_open || text_entry_active || choice_active || BbSettings::Get().show_fps ||
                            toast_busy || prep_phase.load(std::memory_order_relaxed) != 0 ||
                            scan_total.load(std::memory_order_relaxed) != 0 ||
                            prep_screen.load(std::memory_order_relaxed));
@@ -2868,6 +2875,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     if (choice_active && !menu_open) {
         ChoiceBox();
     }
+    if (Rotation::visible && !menu_open) Rotation::draw();
     TrophyToast();
     ShaderPreparation();
     ImGui::Render();

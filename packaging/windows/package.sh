@@ -22,7 +22,7 @@ export USERPROFILE=${USERPROFILE:-$(cygpath -w "/c/Users/$(id -un)")}
 if [[ ! -x out/pyenv/Scripts/python.exe ]]; then
     "$python" -m venv out/pyenv
 fi
-[[ -n ${RUSH_OFFLINE:-} ]] || out/pyenv/Scripts/python.exe -m pip install -q --disable-pip-version-check pyinstaller pillow iced-x86
+[[ -n ${RUSH_OFFLINE:-} ]] || out/pyenv/Scripts/python.exe -m pip install -q --disable-pip-version-check pyinstaller pillow iced-x86 pynacl==1.6.2
 # The scripts run inside PS4Port.exe (--script): the standard modules they import come along.
 hidden=()
 for module in argparse base64 collections hashlib json re shutil struct tempfile zlib ctypes.wintypes \
@@ -51,6 +51,10 @@ cp scripts/{prepare,link_modules,link_libc,content_profile,trophies,isa_rewrite,
 cp tools/{heaven_fast,rush_archive,odyssey_art,odyssey_palette_index,odyssey_skins}.py "$dest/scripts/"
 cp src/rotation.hpp src/rotation_skins.inc "$dest/scripts/"
 cp run.py README.md LICENSE "$dest/"
+cp docs/jojo/coop-lab.md "$dest/PARTY.md"
+cp out/pyenv/Lib/site-packages/pynacl-*.dist-info/licenses/LICENSE "$dest/licenses/PyNaCl.txt"
+cp out/pyenv/Lib/site-packages/pynacl-*.dist-info/licenses/licenses/LICENSE.libsodium.txt "$dest/licenses/libsodium.txt"
+cp out/pyenv/Lib/site-packages/cffi-*.dist-info/licenses/LICENSE "$dest/licenses/cffi.txt"
 cp docs/releases/v*.md "$dest/notes/"
 printf 'Eyes of Heaven Rush\n' > "$dest/rush.txt"
 git rev-parse --short "${RUSH_REF:-HEAD}" > "$dest/commit.txt"

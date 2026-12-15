@@ -38,7 +38,7 @@ import port_i18n
 
 DATA_DIR = Path(os.environ.get('BB_DATA_DIR', PORT_DIR))
 # expanduser, not Path.home(): started without USERPROFILE or HOME, the launcher still opens.
-CONFIG_DIR = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
+CONFIG_DIR = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush-Party' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
 CONFIG_FILE = CONFIG_DIR / 'settings.json'
 # Portable (Game page): the launcher's settings live in this file next to the launcher instead of %APPDATA%;
 # the file being there is the switch.
@@ -50,12 +50,12 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0'
+VERSION = '0.1.0-party.1'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'
 ASSET = 'Eyes-of-Heaven-Rush-win64.zip'
-UPDATES = RUSH
+UPDATES = RUSH and '-party' not in VERSION
 UPDATE_DIR = PORT_DIR / 'out' / 'updates'
 # Never copied over an installation by an update (the package does not hold them either).
 USER_FILES = ('user', 'out', 'art', 'bbport.ini', 'input.ini', 'last_run.log', 'launcher_settings.json')
@@ -599,7 +599,7 @@ COLORS = {key: THEME[key] for key in ('surface', 'card', 'card_hi', 'line', 'tex
                                       'on_accent', 'highlight', 'track', 'knob', 'knob_on', 'button', 'button_hi',
                                       'button_line', 'shadow')}
 # Sidebar icons (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10).
-NAV_ICONS = {'rush': '\ue713', 'play': '\ue768', 'game': '\ue7fc', 'display': '\ue7f4', 'controls': '\ue765',
+NAV_ICONS = {'party':'\ue716', 'rush': '\ue713', 'play': '\ue768', 'game': '\ue7fc', 'display': '\ue7f4', 'controls': '\ue765',
              'trophies': '\ue734', 'advanced': '\ue713', 'log': '\ue8a5'}
 # Trophy grades as the console colours them (the platinum cool white-blue, the rest metal).
 TROPHY_COLORS = {'P': '#9fd0f5', 'G': THEME['highlight'], 'S': '#cfd3da', 'B': '#cf8548'}
@@ -634,6 +634,7 @@ class Launcher:
         self.entered, self.last_problem, self.stopping = False, '', False
         self.output = queue.Queue()
         self.ui_calls = queue.Queue()
+        self.party_page = None
         self.info = None
         self.update_box = None
         self.update_offer = self.update_text = None  # shown again after a language change
@@ -649,7 +650,7 @@ class Launcher:
         self.load_fonts()
         self.style()
         self.build()
-        self.show('rush' if RUSH and '--rush-settings' in sys.argv[1:] else 'play')
+        self.show('party' if RUSH and '--party' in sys.argv[1:] else 'rush' if RUSH and '--rush-settings' in sys.argv[1:] else 'play')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.drain_output)
         root.after(150, self.detect_controller)
@@ -951,7 +952,7 @@ class Launcher:
             version_label.bind('<Leave>', lambda _e: version_label.configure(fg=THEME['faint']))
         tk.Frame(side, bg=LINE, height=self.px(2)).pack(fill='x', padx=18, pady=(16, 14))
         self.nav, self.nav_pills, self.nav_icons, self.nav_marks, self.current_page = {}, {}, {}, {}, None
-        for name, title in (('play', _('Home')), *((('rush', 'Mods & settings'),) if RUSH else ()),
+        for name, title in (('play', _('Home')), *((('party', 'Party & friends'), ('rush', 'Mods & settings')) if RUSH else ()),
                             ('game', _('Game')), ('display', _('Display')),
                             ('controls', _('Controls')), ('trophies', _('Trophies')), ('advanced', _('Advanced')),
                             ('log', _('Log'))):
@@ -1011,6 +1012,15 @@ class Launcher:
         self.build_play()
         if RUSH:
             self.build_rush()
+            from rush_party_ui import PartyPage
+            if not self.party_page:
+                try:
+                    self.party_page = PartyPage(self,COLORS)
+                except (OSError, ValueError) as error:
+                    self.page('party','Party unavailable',str(error))
+            if self.party_page:
+                self.party_page.build()
+                self.party_page.poll()
         self.build_game()
         self.build_display()
         self.build_controls()
@@ -1727,7 +1737,7 @@ class Launcher:
         global CONFIG_DIR, CONFIG_FILE
         if on == (CONFIG_FILE == PORTABLE_FILE):
             return
-        appdata = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
+        appdata = Path(os.environ.get('APPDATA') or os.path.expanduser('~')) / ('Eyes-of-Heaven-Rush-Party' if (PORT_DIR/'rush.txt').is_file() else 'ps4port-launcher')
         old_file = CONFIG_FILE
         CONFIG_DIR, CONFIG_FILE = (DATA_DIR, PORTABLE_FILE) if on else (appdata, appdata / 'settings.json')
         try:
@@ -1807,7 +1817,20 @@ class Launcher:
             status = _('Connected · Vibration supported')
         self.controller_status.configure(text=status)
 
-    def play(self):
+    def party_available(self):
+        self.collect()
+        if self.process or self.updating:
+            return False
+        if not game_available(self.app):
+            self.show('game')
+            self.messagebox.showerror(NAME, 'Select your game folder before readying up.')
+            return False
+        return True
+
+    def play(self, party=None):
+        if not party and self.party_page and self.party_page.active():
+            self.show('party')
+            return
         if self.process or self.updating:
             return
         self.collect()
@@ -1820,12 +1843,18 @@ class Launcher:
             self.messagebox.showerror(NAME, _('This game is not in the chosen folder.'))
             return
         self.set_log('')
-        env = game_environment(self.app)
+        if party:
+            env = game_environment(dict(self.app,mod_balance=True,mod_odyssey=True,rush_clock='native30',
+                                        rush_response=True,rush_direct=True))
+            env.pop('BB_ODYSSEY_GUEST',None)
+            env.update(party.environment())
+        else:
+            env = game_environment(self.app)
         self.show_imported_controls()
         # The launcher closing itself after the start (close_on_play): the game writes its log file
         # itself. Through a pipe nobody read once the launcher was gone, the scripts' next print
         # (an in-game restart) failed and the game never started again (review 2026-11-01).
-        closing = bool(self.app.get('close_on_play'))
+        closing = not party and bool(self.app.get('close_on_play'))
         output, log = subprocess.PIPE, None
         if closing:
             try:
@@ -1886,6 +1915,8 @@ class Launcher:
         # pump, or the game's output and exit are never handled again.
         try:
             self.drain_once()
+            if self.party_page:
+                self.party_page.poll()
         except Exception as failure:  # noqa: BLE001
             print(f'launcher: {failure!r}', file=sys.stderr)
         self.root.after(100, self.drain_output)
@@ -1903,6 +1934,8 @@ class Launcher:
                     code = item[0]
                     self.append(_('\n— the game exited (code {}) —\n').format(code))
                     self.process = None
+                    if self.party_page and self.party_page.launched:
+                        self.party_page.leave()
                     if self.job:
                         self.job.close()
                     self.play_button.configure(state='normal')
@@ -2281,6 +2314,8 @@ class Launcher:
         # (read_output, last_run.log) until the game exits. Without a reader the scripts' next
         # print failed and a game switch or in-game restart never started (the close_on_play case,
         # reviews 2026-11-01 / 2026-11-04).
+        if self.party_page:
+            self.party_page.leave()
         self.closed = True
         self.root.destroy()
 

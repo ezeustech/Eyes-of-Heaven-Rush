@@ -19,6 +19,7 @@ enum Fighter {
 enum Effect { Force, Guard, Rush, Heal, Dodge, Burn, Drain, Echo, Clutch, Time, Erase, Heart, Effects };
 struct Card { const char *name; Effect effect; };
 inline bool timeBonuses=true;
+inline bool duo=false;
 inline Card available(Card c){
     if(!timeBonuses && (c.effect==Time || c.effect==Erase)) c.effect=Dodge;
     return c;
@@ -132,6 +133,27 @@ struct Run {
         for(int j=0;j<allyStride();j++){
             int index=wave*allyStride()+1+j;
             if(index<int(team.size()))result.ids[result.friends++]=team[index];
+        }
+        if(duo && result.friends==1){
+            // Keep returning allies first. For a solo story chapter, look
+            // for an established teammate, then a guest from the same Part.
+            auto allowed=[&](int id){
+                return id>=0 && id<Count && id!=hero &&
+                    std::find(enemies().begin(),enemies().end(),id)==enemies().end();
+            };
+            int mate=-1;
+            for(auto id:team)if(allowed(id)){mate=id;break;}
+            for(auto& f:fights){
+                if(mate>=0)break;
+                for(auto* side:{&f.a,&f.b}){
+                    if(std::find(side->begin(),side->end(),hero)==side->end())continue;
+                    for(auto id:*side)if(allowed(id)){mate=id;break;}
+                }
+            }
+            for(int i=0;i<Count && mate<0;i++)
+                if(parts[i]==parts[hero] && allowed(i))mate=i;
+            for(int i=0;i<Count && mate<0;i++)if(allowed(i))mate=i;
+            if(mate>=0)result.ids[result.friends++]=mate;
         }
         for(int j=0;j<enemyStride();j++){
             int index=wave*enemyStride()+j;

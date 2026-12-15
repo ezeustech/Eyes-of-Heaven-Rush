@@ -1,5 +1,5 @@
 // Bizarre Odyssey. This overlay is scoped to the verified EU Free Battle stack.
-#include "../../src/rotation_save.hpp"
+#include "../../src/odyssey_round.hpp"
 #include "../../src/rotation_bridge.h"
 extern "C" const char *runtime_file_user_dir(void);
 namespace Rotation {
@@ -28,6 +28,16 @@ static int portraitStep(int who,int horizontal,int vertical){
 static bool continuing=false,scoreVisible=false,scoreBridge=false,scoreBypass=false;
 static int resultAt=0,menuAt=0,nextAt=0,roundPoints=0;
 static bool applied=false;
+static unsigned pairSerial=0;
+static bool waitAck=false;
+static std::atomic<unsigned> pairBattle=0;
+extern "C" int rot_pair_sending(){return pairBattle.load()!=0;}
+extern "C" int rot_pair_live(){
+    unsigned serial=pairBattle.load(), remote=0;
+    return serial && od_receive(OD_BATTLE,&remote,sizeof remote) && serial==remote;
+}
+static std::atomic<bool> focusPartner=false;
+extern "C" int rot_pair_focus(){return focusPartner.load(std::memory_order_relaxed);}
 static std::atomic<bool> fastMenu=false;
 static bool manual=false;
 static std::chrono::steady_clock::time_point launch;
@@ -35,6 +45,7 @@ extern "C" int odyssey_preparing(){return fastMenu.load(std::memory_order_relaxe
 static int elapsed(){return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-launch).count());}
 static void refresh(){visible=scoreVisible || scoreBridge || panel || (scene==0x7c) || pending || (r.phase==Battle && scene==0x12);}
 static void persist(){
+    if(od_role()==2)return;
     saveError=!profile.save(file);
     if(saveError)std::printf("Odyssey: cannot save to %s\n",file.c_str());
 }
@@ -43,14 +54,21 @@ static void load(){
     timeBonuses=!rule || *rule=='1';
     if(loaded)return;
     loaded=true;
-    file=std::string(runtime_file_user_dir())+"/infinite-rotation.dat";
-    if(!profile.load(file))profile.load(file+".bak");
+    const char *pairMode=std::getenv("BB_ODYSSEY_COOP_LAB");
+    duo=pairMode && *pairMode=='1';
+    file=std::string(runtime_file_user_dir())+(duo?"/odyssey-pair.dat":"/infinite-rotation.dat");
+    if(od_role()!=2 && !profile.load(file))profile.load(file+".bak");
     printf("Odyssey: Free Battle ready, %d characters, %d encounters\n",Count,N);
 }
 static void arm(){
     roundPoints=0;resultAt=menuAt=nextAt=0;scoreBypass=scoreBridge=scoreVisible=false;
     launch=std::chrono::steady_clock::now();manual=false;
     panel=false;pending=true;applied=false;stageAt=0;started=clockFrame;autoPad=0;
+    if(od_role()==1){
+        PairRound descriptor=PairRound::from(r,++pairSerial);
+        od_publish(OD_PLAN,&descriptor,sizeof descriptor);
+        waitAck=true;
+    }
     r.phase=Armed;persist();
     printf("Odyssey: armed %s / %s, %s, CPU %d\n",r.fight().name,characters[r.hero].name,maps[r.stage],r.cpu());
 }
@@ -106,6 +124,7 @@ static bool apply(uintptr_t address,uintptr_t base){
         }
         printf("Odyssey: slot %d, %s code %d model %d color %d controller %s level %d\n",i,secret?heaven.name:characters[who].name,code,model,color,i?"CPU":"1P",i?int(*(uint8_t*)(p+0x94))+1:0);
     }
+    focusPartner=duo && team.friends==2 && std::getenv("BB_ODYSSEY_GUEST");
     printf("Odyssey: %dv%d, mode %d\n",team.friends,team.foes,team.mode());
     return true;
 }
@@ -113,6 +132,7 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
     std::lock_guard lk(gate);clockFrame++;
     if(scene!=next){
         printf("Odyssey: scene %02x at %d, setup %d ms\n",next,clockFrame,pending?elapsed():0);
+        if(scene==0xe || next==0x7c || next==0x1b)focusPartner=false;
         scene=next;sceneSince=clockFrame;
         if(manual && (scene==0x1b||scene==0x7c)){manual=false;applied=false;r.phase=Brief;persist();}
         if(scene==0x7c)load();
@@ -159,6 +179,27 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
             }
         }
     }
+    const bool staging=scene==0x7c || scene==0x1b;
+    if(od_role()==2 && staging && !pending){
+        panel=true;continuing=false;
+        PairRound offer{};
+        if(t>12 && od_receive(OD_PLAN,&offer,sizeof offer) && offer.serial>pairSerial && offer.unpack(r)){
+            pairSerial=offer.serial;
+            od_publish(OD_ACK,&pairSerial,sizeof pairSerial);
+            hide=false;arm();
+            printf("Odyssey: received party round %u\n",pairSerial);
+        }
+    }
+    if(od_role()==1 && pending && waitAck){
+        unsigned ack=0;
+        if(od_receive(OD_ACK,&ack,sizeof ack) && ack==pairSerial){
+            waitAck=false;
+            printf("Odyssey: guest accepted round %u\n",ack);
+        }else{
+            started=clockFrame;
+            launch=std::chrono::steady_clock::now();
+        }
+    }
     if(panel && r.phase==Brief && !pending && !browsing && !inventory && !dressing &&
        continuing && (scene==0x1b || scene==0x7c)){
         if(!nextAt)nextAt=clockFrame+60;
@@ -186,14 +227,18 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
             }else if(t>105){pending=false;panel=true;r.phase=Brief;feedback=2;}
         }
     }
-    fastMenu.store(pending && (scene==0x7c || scene==0x1b || scene==0x1d),std::memory_order_relaxed);
+    if(od_role()){
+        unsigned n=(scene==0xe && r.phase==Battle && applied && !resultAt)?pairSerial:0;
+        if(pairBattle.exchange(n)!=n)od_publish(OD_BATTLE,&n,sizeof n);
+    }
+    fastMenu.store(pending && !waitAck && (scene==0x7c || scene==0x1b || scene==0x1d),std::memory_order_relaxed);
     refresh();
 }
 extern "C" int rot_active_allies(){
     std::lock_guard lk(gate);
     if(scene!=0xe || !applied || r.phase!=Battle || panel || scoreBridge || scoreVisible || resultAt)
         return 0;
-    return r.lineup().friends;
+    return battle.team.friends;
 }
 extern "C" int rot_input(uint32_t* buttons){
     std::lock_guard lk(gate);
@@ -210,6 +255,7 @@ extern "C" int rot_input(uint32_t* buttons){
         }
         *buttons=autoPad;return 1;
     }
+    if(od_role()==2 && (scene==0x7c||scene==0x1b || panel)){*buttons=0;return 1;}
     if(!panel){
         if(scene==0x7c && (press&0x8000)){panel=true;feedback=0;refresh();}
         else return 0;
@@ -320,7 +366,29 @@ extern "C" float rot_tick(unsigned id,float hp,unsigned hz,unsigned action,float
     std::lock_guard lk(gate);
     if(r.phase!=Battle)return hp;
     if(!id)battle.movement(r,action,pos);
-    return battle.tick(r,id,hp,hz);
+    float value=battle.tick(r,id,hp,hz);
+    if(id>=4 || !pos || !pairBattle.load() || !(battle.mask&(1<<id)))return value;
+    auto& life=battle.life[id];
+    const unsigned offset=OD_ACTORS+sizeof(PairActor)*id;
+    if(od_role()==1){
+        PairActor snap{pairSerial,value,pos[0],pos[1],pos[2],unsigned(life.ticks)};
+        od_publish(offset,&snap,sizeof snap);
+    }else if(od_role()==2 && rot_pair_live()){
+        PairActor host{};
+        if(od_receive(offset,&host,sizeof host) && host.serial==pairSerial && host.tick &&
+           host.hp>=0 && host.hp<=life.max && std::abs(host.x)<50000 &&
+           std::abs(host.y)<50000 && std::abs(host.z)<50000){
+            life.hp=value=host.hp;
+            // Correct gradual drift. Leave cutscenes, respawns and teleports to the game.
+            float dx=host.x-pos[0],dy=host.y-pos[1],dz=host.z-pos[2];
+            float dist=dx*dx+dy*dy+dz*dz;
+            if(host.tick>10 && life.ticks>10 && value>0 && dist>64 && dist<16000000){
+                float step=std::min(.45f,85.f/std::sqrt(dist));
+                pos[0]+=dx*step;pos[1]+=dy*step;pos[2]+=dz*step;
+            }
+        }
+    }
+    return value;
 }
 extern "C" unsigned rot_bonus(unsigned id,int erase){
     std::lock_guard lk(gate);
@@ -534,6 +602,11 @@ static void draw(){
     if(scoreVisible&&!scoreBridge){
         pic(39,1920,26,-671,93);
         label(1600,45,47,fmt::format("Run Score    {}",tally(r.score+roundPoints)),545,gold,true,true);
+        return;
+    }
+    if(od_role()==2 && panel && !loading && !scoreBridge){
+        bar(599,false,1010,75);
+        label(102,609,48,"PARTY    /    Waiting for host to choose a fight",904,gold);
         return;
     }
     if(!scoreBridge&&!panel&&!loading){
@@ -759,7 +832,8 @@ static void draw(){
             for(int j=1;j<count;j++){
                 int mate=team.ids[first+j];float mid=x+(count==2?0:j==1?-163:163);
                 face(mate,mid-157,743,97);
-                label(mid+47,768,41,characters[mate].name,211,white,true);
+                if(!i && duo)label(mid+47,768,39,fmt::format("P2  {}",characters[mate].name),238,gold,true);
+                else label(mid+47,768,41,characters[mate].name,211,white,true);
             }
         }
         pic(12,797,317,326,325);
@@ -769,7 +843,7 @@ static void draw(){
         label(962,782,33,fmt::format("HP  {}%     CPU  {}/5",int(r.carry*100+.5f),r.cpu()),340,white,true);
         label(962,825,32,fmt::format("{} pts",tally(r.score)),348,gold,true,true);
         if(loading){
-            const char* what=scene==0x7c?"Opening battle":scene==0x1b?"Selecting fighters":scene==0x1d?"Selecting stage":"Loading";
+            const char* what=waitAck?"Waiting for guest in Free Battle":scene==0x7c?"Opening battle":scene==0x1b?"Selecting fighters":scene==0x1d?"Selecting stage":"Loading";
             help(fmt::format("{}{}     {}",what,std::string((clockFrame/10)%3+1,'.'),maps[r.stage]));
             if(scene==0x7c||scene==0x1b||scene==0x1d)keys({{0,"Manual setup"}});
         }else{

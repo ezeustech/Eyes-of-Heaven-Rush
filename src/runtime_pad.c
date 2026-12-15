@@ -36,6 +36,7 @@
 #include <SDL3/SDL.h>
 #include "odyssey_coop.h"
 #include "rotation_bridge.h"
+#include "odyssey_link.h"
 #include <sys/stat.h>
 
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
@@ -1522,12 +1523,21 @@ static void map_buttons_and_axes(PadData *d,PadSnap pad,unsigned long long taps)
     d->right_x=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTX]); d->right_y=axis(pad.axes[SDL_GAMEPAD_AXIS_RIGHTY]);
 }
 
-static OdysseyPartner coop_sample;
+static OdysseyPartner coop_sample, od_local;
+void runtime_odyssey_local(OdysseyPartner *out) {
+    pthread_mutex_lock(&lock);
+    *out=od_local;
+    pthread_mutex_unlock(&lock);
+}
 int runtime_odyssey_partner(OdysseyPartner *out) {
     if (!out) return -1;
     pthread_mutex_lock(&lock);
     OdysseyPartner frame=coop_sample;
     pthread_mutex_unlock(&lock);
+    if (od_role()) {
+        if (!rot_pair_live() || !od_receive(OD_PAD,&frame,10)) return -1;
+        frame.connected=1;
+    }
     int allies=frame.connected ? rot_active_allies() : 0;
     int slot=odyssey_partner_slot(allies>0,allies,frame.connected);
     *out=slot<0 ? (OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128} : frame;
@@ -2021,6 +2031,10 @@ static void sample(PadData *d) {
      * the game from before Options was pressed (the camera hooks keep running behind that menu). */
     if (rot_input(&d->buttons)) {
         d->left_x=d->left_y=d->right_x=d->right_y=128;d->l2=d->r2=0;
+    }
+    if (od_role()) {
+        od_local=(OdysseyPartner){d->buttons,d->left_x,d->left_y,d->right_x,d->right_y,d->l2,d->r2,1};
+        if(rot_pair_sending()) od_publish(OD_PAD,&od_local,10);
     }
     static int options_held;
     const int options=(d->buttons&BTN_OPTIONS)!=0;

@@ -5,18 +5,7 @@
 /* Prototype input seats for Odyssey. SDL reorders devices on unplug, so
  * a seat must refer to an instance ID, never a position in the array. */
 typedef struct { SDL_JoystickID seat[2]; } OdysseySeats;
-typedef struct OdysseyPartner {
-    uint32_t buttons;
-    uint8_t lx,ly,rx,ry,l2,r2;
-    int connected;
-} OdysseyPartner;
-
-/* Read outside the pad and overlay locks. The guest still owns CPU actions. */
-#ifdef __cplusplus
-extern "C"
-#endif
-int runtime_odyssey_partner(OdysseyPartner *out);
-
+#include "odyssey_partner.h"
 static inline SDL_Gamepad *odyssey_find(SDL_Gamepad *const *pads, int count, SDL_JoystickID id) {
     if (id) for (int i=0;i<count;++i)
         if (SDL_GetGamepadID(pads[i])==id && SDL_GamepadConnected(pads[i])) return pads[i];

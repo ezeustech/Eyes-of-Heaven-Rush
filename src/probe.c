@@ -1222,6 +1222,7 @@ static unsigned rush_stop_seconds(uintptr_t base, uintptr_t player) {
 }
 
 #include "rotation_bridge.h"
+#include "odyssey_controls.inc"
 static unsigned rush_stop_hz;
 static struct { uintptr_t gauge; float charge; } rush_pending_stop[4];
 
@@ -1249,6 +1250,11 @@ static void __attribute__((ms_abi)) rush_matrix(uint64_t camera, uint64_t unused
     if (!free_view && !attack && caller!=0x2d6103) return;
     uintptr_t op=camera-0x48;
     unsigned id=*(unsigned*)(op+(free_view?0x274:0x1bc));
+    if(rot_pair_focus()){
+        static unsigned count;
+        if (od_partner.trace && ++count%90==1)printf("Partner test: camera slot %u\n",id);
+        return;
+    }
     if (id!=0) return;
     RushPoint eye,aim;
     memcpy(&eye,(void*)(camera+0x70),sizeof eye);
@@ -1919,7 +1925,10 @@ static void rush_stop_install(uint64_t size) {
     if (rush_stop_hz<30 || rush_stop_hz>120) goto unsupported;
     if (!callback_thunk(image+0x519b28,5,(const void*)rush_life_init) ||
         !callback_thunk(image+0x519d4d,5,(const void*)rush_life_tick)) goto rollback;
-    if (!mode || *mode=='1') odyssey_cutin_install(size);
+    if (!mode || *mode=='1') {
+        odyssey_cutin_install(size);
+        odyssey_controls_install(size);
+    }
     if (!rush_balance) {
         puts("Odyssey: original battle rules");
         return;

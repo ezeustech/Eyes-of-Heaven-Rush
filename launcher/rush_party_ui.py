@@ -13,9 +13,9 @@ class PartyPage:
         self.launched = False
         self.error = ''
         self.profile = Profile(Path(os.getenv('APPDATA') or Path.home())/'Eyes-of-Heaven-Rush'/'Party')
-        self.ips = addresses()
+        self.ips = ['Internet', *addresses()]
         self.name = launcher.tk.StringVar(value=self.profile.name)
-        self.ip = launcher.tk.StringVar(value=self.ips[0] if self.ips else '')
+        self.ip = launcher.tk.StringVar(value='Internet')
         self.code = launcher.tk.StringVar()
         self.friend = launcher.tk.StringVar()
         self.alias = launcher.tk.StringVar()
@@ -26,7 +26,7 @@ class PartyPage:
 
     def build(self):
         a, c = self.app, self.colors
-        page = a.page('party','Party & friends','Bizarre Odyssey    /    Two PCs on the same LAN or private VPN    /    Preview')
+        page = a.page('party','Party & friends','Bizarre Odyssey    /    Online co-op preview    /    Two players, independent cameras')
         tk, ttk = a.tk, a.ttk
         def row():
             f = tk.Frame(card,bg=c['card'])
@@ -51,7 +51,7 @@ class PartyPage:
         f = row()
         label(f,'Display name')
         self.name_box = field(f,self.name,17)
-        label(f,'Host address','muted')
+        label(f,'Host via','muted')
         self.network = ttk.Combobox(f,textvariable=self.ip,values=self.ips,width=17)
         self.network.pack(side='left',padx=(0,10))
         self.host = button(f,'Host party',lambda:self.connect(True),True)
@@ -59,6 +59,7 @@ class PartyPage:
         label(f,'Invite code')
         self.input = field(f,self.code,36)
         self.join = button(f,'Join party',lambda:self.connect(False))
+        self.input.bind('<Return>',lambda _:self.try_it(lambda:self.connect(False)) if not self.active() else None)
         self.copy_btn = button(f,'Copy invite',lambda:self.copy(self.party.invite))
         f = row()
         label(f,self.info,'highlight')
@@ -147,7 +148,13 @@ class PartyPage:
             raise ValueError('Close the game and leave the current party first.')
         token = '' if host else self.code.get().strip()
         if not host and not token:
-            raise ValueError('Paste a party invite to join.')
+            try:
+                clip = self.app.root.clipboard_get().strip()
+            except self.app.tk.TclError:
+                clip = ''
+            if not clip.startswith(('R1-','R2-')):
+                raise ValueError('Paste a party invite to join.')
+            token = clip
         self.profile.save(self.name.get())
         self.name.set(self.profile.name)
         self.party = Party(self.profile)
@@ -198,12 +205,12 @@ class PartyPage:
             self.code.set(p.invite)
         elif not live and previous and previous[0]:
             self.code.set('')
-        text = (p.status if p else 'Create a party or paste an invite from your friend.')
+        text = (p.status if p else 'Host online or copy an invite and click Join party.')
         if live and p.invite:
             t = max(0,int(p.expiry-time.monotonic()))
             who = self.profile.friends.get(p.expected,'a friend')
             text = f'Waiting for {who}    /    Code expires in {t//60}:{t%60:02d}'
-        status = 'One guest per invite. Send the code privately.'
+        status = 'Internet uses a shared relay and tries a direct connection. Only share codes privately.'
         if peer:
             code,name = peer
             label = self.profile.friends.get(code,name)
@@ -211,7 +218,9 @@ class PartyPage:
             text = f'Connected   /   {label}    {code}    /    '+('Saved friend' if code in self.profile.friends else 'New teammate')
             status = f'You ({seat})    '+('Ready' if p.ready else 'Waiting')+'     ·     '+label+'    '+('Ready' if p.theirs else 'Waiting')
             if p.started:
-                status = 'In session    /    Keep this launcher open while playing.'
+                status = 'In session    /    Keep this launcher open.'
+            if p.route:
+                status += '     /     '+p.route
         self.info.set(self.error or text)
         self.seats.set(status)
         can = live and bool(peer) and not p.started
@@ -222,5 +231,6 @@ class PartyPage:
                        (self.save_peer,peer and peer[0] not in self.profile.friends)]:
             btn.configure(state='normal' if on else 'disabled')
         self.ready.configure(text='Unready' if live and p.ready and not p.started else 'Ready')
-        for box in (self.input,self.name_box,self.network):
+        self.network.configure(state='disabled' if live else 'normal')
+        for box in (self.input,self.name_box):
             box.configure(state='readonly' if live else 'normal')

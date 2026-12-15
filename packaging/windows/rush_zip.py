@@ -4,7 +4,7 @@ import os
 import zipfile
 
 stage = Path('out/rush-dist/PS4Port')
-asset = Path(os.environ.get('RUSH_ZIP','out/Rush-Party-Preview.zip'))
+asset = Path(os.environ.get('RUSH_ZIP','out/Rush-Party-Internet.zip'))
 allowed = {'_internal', 'bin', 'launcher', 'scripts', 'notes', 'licenses', 'commit.txt',
            'PS4Port.exe', 'README.md', 'PARTY.md', 'LICENSE', 'run.py', 'rush.txt'}
 with zipfile.ZipFile(asset, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -18,5 +18,5 @@ with zipfile.ZipFile(asset, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel
             raise ValueError(rel)
         if rel.parts[0] == 'bin' and path.suffix.lower() not in {'.exe', '.dll'}:
             raise ValueError(rel)
-        archive.write(path, 'Rush-Party-Preview/' + rel.as_posix())
+        archive.write(path, 'Rush-Party-Internet/' + rel.as_posix())
 print(asset, asset.stat().st_size)

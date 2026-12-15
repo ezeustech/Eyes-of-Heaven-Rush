@@ -22,7 +22,7 @@ export USERPROFILE=${USERPROFILE:-$(cygpath -w "/c/Users/$(id -un)")}
 if [[ ! -x out/pyenv/Scripts/python.exe ]]; then
     "$python" -m venv out/pyenv
 fi
-[[ -n ${RUSH_OFFLINE:-} ]] || out/pyenv/Scripts/python.exe -m pip install -q --disable-pip-version-check pyinstaller pillow iced-x86 pynacl==1.6.2
+[[ -n ${RUSH_OFFLINE:-} ]] || out/pyenv/Scripts/python.exe -m pip install -q --disable-pip-version-check pyinstaller pillow iced-x86 pynacl==1.6.2 iroh==1.2.0
 # The scripts run inside PS4Port.exe (--script): the standard modules they import come along.
 hidden=()
 for module in _cffi_backend argparse base64 collections hashlib json re shutil struct tempfile zlib ctypes.wintypes \
@@ -30,7 +30,7 @@ for module in _cffi_backend argparse base64 collections hashlib json re shutil s
     hidden+=(--hidden-import "$module")
 done
 out/pyenv/Scripts/python.exe -m PyInstaller --noconfirm --clean --log-level WARN --windowed \
-    --name PS4Port --icon "$(cygpath -w "$PWD/launcher/port.ico")" --distpath out/rush-dist \
+    --collect-binaries iroh --name PS4Port --icon "$(cygpath -w "$PWD/launcher/port.ico")" --distpath out/rush-dist \
     --workpath out/rush-work --specpath out/rush-work --paths "$(cygpath -w "$PWD/scripts")" \
     --paths "$(cygpath -w "$PWD/launcher")" \
     "${hidden[@]}" \
@@ -54,6 +54,8 @@ cp run.py README.md LICENSE "$dest/"
 cp docs/jojo/coop-lab.md "$dest/PARTY.md"
 cp out/pyenv/Lib/site-packages/pynacl-*.dist-info/licenses/LICENSE "$dest/licenses/PyNaCl.txt"
 cp out/pyenv/Lib/site-packages/pynacl-*.dist-info/licenses/licenses/LICENSE.libsodium.txt "$dest/licenses/libsodium.txt"
+cp out/pyenv/Lib/site-packages/iroh-*.dist-info/licenses/LICENSE-MIT "$dest/licenses/iroh-MIT.txt"
+cp out/pyenv/Lib/site-packages/iroh-*.dist-info/licenses/LICENSE-APACHE "$dest/licenses/iroh-APACHE.txt"
 cp out/pyenv/Lib/site-packages/cffi-*.dist-info/licenses/LICENSE "$dest/licenses/cffi.txt"
 cp docs/releases/v*.md "$dest/notes/"
 printf 'Eyes of Heaven Rush\n' > "$dest/rush.txt"

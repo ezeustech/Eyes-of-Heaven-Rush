@@ -1,13 +1,13 @@
 # Rush Party • Two-player preview
 
-Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and picks the encounters and rewards. The guest plays the partner. This is an experimental direct connection. The preview has its own settings and saves, and automatic release updates are disabled.
+Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and picks the encounters and rewards. The guest plays the partner. This is an experimental Internet and LAN build (0.1.0-party.2). The preview has its own settings and saves, and automatic release updates are disabled.
 
 ## Connect
 
 1. Both players extract the same preview ZIP into separate new folders on their own PCs. Each needs their own supported EU CUSA04909 version 1.00 game folder. Open PS4Port.exe and set it on the Game page. Run solo once to finish local preparation, then exit the game.
-2. Open **Party & friends** on both PCs. Enter display names. For play from different homes, use a shared private VPN with direct peer reachability. On the same LAN use the host's LAN address. There is no public matchmaking or relay.
-3. On the host, choose the address on that network and press **Host party**. **Copy invite** and send it privately. One guest can use it within ten minutes. Anyone with an unrestricted invite can join first.
-4. The guest pastes the invite and clicks **Join party**. Check the name and friend code. Both players click **Ready**. This authorizes the host to launch both local games using **Start together**. Keep both launchers open. Party sessions use Rush Combat, Odyssey and 30 FPS.
+2. Open **Party & friends** on both PCs. Enter display names. Leave **Host via** set to **Internet**. There is no VPN, account or router setup. To play locally instead, select the host's LAN address.
+3. On the host, press **Host party** and wait for the R2 code. **Copy invite** and send it privately. One guest can use it within ten minutes. Anyone with an unrestricted invite can join first.
+4. The guest copies the full invite and clicks **Join party**. An empty invite field uses the clipboard when clicked. The guest can also paste the code and press Enter. Check the name and friend code. Both players click **Ready**. This authorizes the host to launch both local games using **Start together**. Keep both launchers open. Party sessions use Rush Combat, Odyssey and 30 FPS.
 5. Both players open **Free Battle** and leave **1P vs COM** highlighted. The host presses **Square** or **F**, then chooses a run and confirms the fight. The guest waits while the host chooses. When both games acknowledge the matchup, preparation starts.
 6. Let both intros play through. Avoid skipping cutscenes or pausing on one PC. After a round, advance the score screen on both PCs. The host chooses rewards. Exit the game and create a fresh party if the two copies get out of step.
 
@@ -15,13 +15,15 @@ Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and pick
 
 Use **Add teammate** while connected, or exchange **Copy friend code** values and enter the other person's code and a nickname under **Add friend**. The list is local to each Windows account. **Host for friend** restricts the new invite to that saved identity. Send the new invite separately. **Remove** deletes only your local entry.
 
-A friend code identifies a player. A party invite contains the private network address and the joining secret. Keep invitations private and never share your identity.key file or an installed folder. Send only the clean preview ZIP.
+A friend code identifies a player. An Internet invite contains the temporary endpoint identity, relay region and joining secret. A LAN invite contains a private address and secret. Keep invitations private and never share your identity.key file or an installed folder. Send only the clean preview ZIP.
 
 ## Troubleshooting
 
-- A failed join can mean the invite expired, was already used, belongs to another friend, or the selected address can't be reached. Check that both PCs run the same preview. The host listens on the selected private IPv4 address at TCP port 31876 only while waiting for a player.
+- Use the same preview on both PCs. If an invite fails, check whether it expired, was already used, or was restricted to another friend. An R2 code requires Internet access. R1 codes require a reachable private address on TCP port 31876.
+- Internet play uses [iroh](https://docs.iroh.computer/deployment/security-privacy) with an ephemeral endpoint and shared n0 relays. A direct connection is attempted automatically. The launcher shows the selected route and estimated round-trip latency. Relays can see traffic metadata. Peers can learn each other's IP addresses. Only share invites with trusted players.
+- If the relay service is blocked or unavailable, try again later or use the LAN option on a shared network.
 - The guest uses the second allied fighter. Single-hero encounters get a supporting partner. The main solo save stays separate. The host uses odyssey-pair.dat. Guest progress is temporary.
 - This preview exchanges controller inputs and follows host health and position updates. Enemy AI, attacks, camera-relative movement, the native HUD and results can disagree between PCs. The guest HUD can still mark the guest as Partner. This is a test build. Long runs, high latency and recovery after a disconnect need more testing.
-- The source tree includes tests/test_party.py, tests/test_odyssey_round.cpp, tests/test_odyssey_coop.c and tests/test_rotation.cpp. Build using packaging/windows/package.sh with the preview runtime. No game assets, player profiles or save files belong in a distribution archive.
+- The source tree includes tests/test_rush_internet.py (set RUSH_TEST_INTERNET=1 to exercise live endpoints), tests/test_party.py, tests/test_odyssey_round.cpp, tests/test_odyssey_coop.c and tests/test_rotation.cpp. Build using packaging/windows/package.sh with the preview runtime. No game assets, player profiles or save files belong in a distribution archive.
 
 Based on the original [jojo-eoh-pc-poc](https://github.com/bryanclaudio2010-collab/jojo-eoh-pc-poc) and its contributors. See README.md and LICENSE for credits and licensing.

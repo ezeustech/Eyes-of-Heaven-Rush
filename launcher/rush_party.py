@@ -116,13 +116,13 @@ def exact(sock, length):
     return data
 
 
-def identify(sock, key, host, signing, name):
+def handshake(key, host, signing, name):
     # Both sides prove ownership of the friend identity against fresh challenges.
     # A session gets its own key even if a handshake failed and was retried.
     box = SecretBox(key)
     first = secrets.token_bytes(16)
-    sock.sendall(box.encrypt(VERSION+first))
-    second = box.decrypt(exact(sock, len(VERSION)+16+40))
+    challenge = yield box.encrypt(VERSION+first), len(VERSION)+16+40
+    second = box.decrypt(challenge)
     if not second.startswith(VERSION):
         raise ValueError('Both players need the same preview.')
     other = second[len(VERSION):]
@@ -130,8 +130,8 @@ def identify(sock, key, host, signing, name):
     session = SecretBox(hashlib.blake2b(token, key=key, digest_size=32).digest())
     label = name.encode('utf8').ljust(80,b'\0')
     proof = signing.sign(token+bytes([host])+label).signature
-    sock.sendall(session.encrypt(bytes(signing.verify_key)+label+proof))
-    peer = session.decrypt(exact(sock,32+80+64+40))
+    response = yield session.encrypt(bytes(signing.verify_key)+label+proof), 32+80+64+40
+    peer = session.decrypt(response)
     verify = VerifyKey(peer[:32])
     verify.verify(token+bytes([not host])+peer[32:112],peer[112:])
     if verify == signing.verify_key:
@@ -141,6 +141,19 @@ def identify(sock, key, host, signing, name):
     return (direction(host),direction(not host)), (friend_id(verify), clean(peer[32:112].rstrip(b'\0').decode()))
 
 
+def identify(sock, key, host, signing, name):
+    steps = handshake(key,host,signing,name)
+    request = next(steps)
+    while True:
+        data, size = request
+        sock.sendall(data)
+        response = exact(sock,size)
+        try:
+            request = steps.send(response)
+        except StopIteration as done:
+            return done.value
+
+
 class Party:
     def __init__(self, profile):
         self.profile = profile
@@ -148,6 +161,7 @@ class Party:
         self.active = False
         self.peer = None
         self.invite = self.status = ''
+        self.route = ""
         self.expiry = 0
         self.stop = threading.Event()
         self.tag = 'Local\\RushParty-'+secrets.token_hex(16)
@@ -158,6 +172,14 @@ class Party:
         if self.active or self.stop.is_set():
             raise ValueError('Leave the current party first.')
         self.host = not invite
+        if (self.host and address=='Internet') or invite.startswith('R2-'):
+            from rush_internet import parse_invite, run
+            target = None if self.host else parse_invite(invite)
+            self.status = 'Connecting to the internet relay…' if self.host else 'Joining over the internet…'
+            self.active = True
+            threading.Thread(target=run, args=(self,target), daemon=True).start()
+            return
+        self.route = 'LAN'
         if self.host:
             addr = private_ip(address)
             secret = secrets.token_bytes(16)
@@ -249,9 +271,7 @@ class Party:
             if now-last>7:
                 raise TimeoutError()
             if now>=tick:
-                flags = int(self.ready) | (2 if self.started and self.host else 0)
-                local = self.mem[:FRAME] if self.started else bytes(FRAME)
-                payload = PACKET.pack(tx, flags, local)
+                payload = PACKET.pack(tx,*self.snapshot())
                 conn.sendall(outgoing.encrypt(payload))
                 tx += 1
                 tick = now+(1/60 if self.started else .08)
@@ -269,16 +289,23 @@ class Party:
                 raise ValueError('Invalid party message.')
             rx += 1
             last = time.monotonic()
-            self.theirs = bool(flags&1)
-            if flags&2:
-                if not self.ready or not self.theirs:
-                    raise ValueError('Readiness changed during startup.')
-                self.started = True
-            if self.started:
-                # Odd while copying. The runtime reads a stable snapshot only.
-                self.mem[1024:1032] = struct.pack('<Q',rx*2-1)
-                self.mem[512:1024] = data
-                self.mem[1024:1032] = struct.pack('<Q',rx*2)
+            self.consume(rx,flags,data)
+
+    def snapshot(self):
+        flags = int(self.ready) | (2 if self.started and self.host else 0)
+        return flags, self.mem[:FRAME] if self.started else bytes(FRAME)
+
+    def consume(self,rx,flags,data):
+        self.theirs = bool(flags&1)
+        if flags&2:
+            if not self.ready or not self.theirs:
+                raise ValueError('Readiness changed during startup.')
+            self.started = True
+        if self.started:
+            # Odd while copying. The runtime reads a stable snapshot only.
+            self.mem[1024:1032] = struct.pack('<Q',rx*2-1)
+            self.mem[512:1024] = data
+            self.mem[1024:1032] = struct.pack('<Q',rx*2)
 
     def environment(self):
         if not (self.active and self.started):

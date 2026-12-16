@@ -1535,7 +1535,11 @@ int runtime_odyssey_partner(OdysseyPartner *out) {
     OdysseyPartner frame=coop_sample;
     pthread_mutex_unlock(&lock);
     if (od_role()) {
-        if (!rot_pair_live() || !od_receive(OD_PAD,&frame,10)) return -1;
+        if (!rot_pair_sending()) return -1;
+        // Give the host's partner back to the CPU on a lost link. Keep
+        // both guest readers isolated so P2 cannot also steer the host.
+        unsigned peer;
+        if (od_role()==1 && !od_receive(OD_BATTLE,&peer,sizeof peer)) return -1;
         frame.connected=1;
     }
     int allies=frame.connected ? rot_active_allies() : 0;
@@ -2034,7 +2038,6 @@ static void sample(PadData *d) {
     }
     if (od_role()) {
         od_local=(OdysseyPartner){d->buttons,d->left_x,d->left_y,d->right_x,d->right_y,d->l2,d->r2,1};
-        if(rot_pair_sending()) od_publish(OD_PAD,&od_local,10);
     }
     static int options_held;
     const int options=(d->buttons&BTN_OPTIONS)!=0;

@@ -17,10 +17,13 @@ from nacl.exceptions import CryptoError
 from nacl.secret import SecretBox
 from nacl.signing import SigningKey, VerifyKey
 
-VERSION = b'RUSH-pair-01'
+VERSION = b'RUSH-pair-02'
 TTL = 600
-FRAME = 512
-PACKET = struct.Struct('!QB512s')
+FRAME = 960
+RX = slice(FRAME,2*FRAME)
+RX_SEQ = slice(2*FRAME,2*FRAME+8)
+TX_SEQ = slice(2*FRAME+8,2*FRAME+16)
+PACKET = struct.Struct(f'!QB{FRAME}s')
 PORT = 31876
 
 
@@ -164,6 +167,7 @@ class Party:
         self.route = ""
         self.expiry = 0
         self.stop = threading.Event()
+        self.last_frame = bytes(FRAME)
         self.tag = 'Local\\RushParty-'+secrets.token_hex(16)
         self.mem = mmap.mmap(-1, 2048, **({'tagname':self.tag} if os.name=='nt' else {}))
 
@@ -196,7 +200,7 @@ class Party:
         self.stop.set()
         self.active = False
         self.invite = ''
-        self.mem[1024:1032] = bytes(8)
+        self.mem[RX_SEQ] = bytes(8)
 
     def start(self):
         if not (self.host and self.active and self.peer and self.ready and self.theirs):
@@ -293,9 +297,23 @@ class Party:
 
     def snapshot(self):
         flags = int(self.ready) | (2 if self.started and self.host else 0)
-        return flags, self.mem[:FRAME] if self.started else bytes(FRAME)
+        if not self.started:
+            return flags, bytes(FRAME)
+        # A game-thread update may overlap the launcher copy. Reuse the last
+        # complete packet on contention, never send half a command or plan.
+        for _ in range(3):
+            before = self.mem[TX_SEQ]
+            if before[0]&1:
+                continue
+            data = self.mem[:FRAME]
+            if before == self.mem[TX_SEQ]:
+                self.last_frame = data
+                break
+        return flags, self.last_frame
 
     def consume(self,rx,flags,data):
+        if self.stop.is_set():
+            return
         self.theirs = bool(flags&1)
         if flags&2:
             if not self.ready or not self.theirs:
@@ -303,9 +321,9 @@ class Party:
             self.started = True
         if self.started:
             # Odd while copying. The runtime reads a stable snapshot only.
-            self.mem[1024:1032] = struct.pack('<Q',rx*2-1)
-            self.mem[512:1024] = data
-            self.mem[1024:1032] = struct.pack('<Q',rx*2)
+            self.mem[RX_SEQ] = struct.pack('<Q',rx*2-1)
+            self.mem[RX] = data
+            self.mem[RX_SEQ] = struct.pack('<Q',rx*2)
 
     def environment(self):
         if not (self.active and self.started):

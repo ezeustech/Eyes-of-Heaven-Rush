@@ -20,6 +20,8 @@ enum Effect { Force, Guard, Rush, Heal, Dodge, Burn, Drain, Echo, Clutch, Time, 
 struct Card { const char *name; Effect effect; };
 inline bool timeBonuses=true;
 inline bool duo=false;
+// Session-only partner, independent of the solo or host save format.
+inline int guestHero=-1,guestLook=0;
 inline Card available(Card c){
     if(!timeBonuses && (c.effect==Time || c.effect==Erase)) c.effect=Dodge;
     return c;
@@ -133,6 +135,9 @@ struct Run {
         for(int j=0;j<allyStride();j++){
             int index=wave*allyStride()+1+j;
             if(index<int(team.size()))result.ids[result.friends++]=team[index];
+        }
+        if(duo && guestHero>=0 && guestHero<Count){
+            result.ids[1]=guestHero;result.friends=2;
         }
         if(duo && result.friends==1){
             // Keep returning allies first. For a solo story chapter, look

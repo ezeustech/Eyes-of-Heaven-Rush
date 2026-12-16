@@ -29,9 +29,12 @@ static bool continuing=false,scoreVisible=false,scoreBridge=false,scoreBypass=fa
 static int resultAt=0,menuAt=0,nextAt=0,roundPoints=0;
 static bool applied=false;
 static unsigned pairSerial=0;
-static bool waitAck=false;
+static bool waitAck=false,offered=false,lockedIn=false;
+static Run partnerPick;
+static PairChoice chosen{};
+static bool guestMenu(){return od_role()==2 && !pending && (scene==0x7c||scene==0x1b);}
 static std::atomic<unsigned> pairBattle=0;
-extern "C" int rot_pair_sending(){return pairBattle.load()!=0;}
+extern "C" unsigned rot_pair_sending(){return pairBattle.load();}
 extern "C" int rot_pair_live(){
     unsigned serial=pairBattle.load(), remote=0;
     return serial && od_receive(OD_BATTLE,&remote,sizeof remote) && serial==remote;
@@ -65,9 +68,7 @@ static void arm(){
     launch=std::chrono::steady_clock::now();manual=false;
     panel=false;pending=true;applied=false;stageAt=0;started=clockFrame;autoPad=0;
     if(od_role()==1){
-        PairRound descriptor=PairRound::from(r,++pairSerial);
-        od_publish(OD_PLAN,&descriptor,sizeof descriptor);
-        waitAck=true;
+        offered=false;waitAck=true;
     }
     r.phase=Armed;persist();
     printf("Odyssey: armed %s / %s, %s, CPU %d\n",r.fight().name,characters[r.hero].name,maps[r.stage],r.cpu());
@@ -111,8 +112,9 @@ static bool apply(uintptr_t address,uintptr_t base){
         *(int8_t*)p=who<0?-1:int(i>=team.friends);
         bool secret=who==OverHeaven;
         int code=secret?BossCode:who<0?0:codes[who];
-        int model=secret||who<0?0:skinModel(who,r.outfits[who]);
-        int color=secret||who<0?0:r.outfits[who]%Palettes;
+        int look=secret||who<0?0:i==1 && duo && guestHero>=0?guestLook:r.outfits[who];
+        int model=secret||who<0?0:skinModel(who,look);
+        int color=look%Palettes;
         *(uint16_t*)(p+2)=uint16_t(code);
         *(uint16_t*)(p+0x568)=uint16_t(model);
         *(uint16_t*)(p+0x56a)=uint16_t(color);
@@ -180,10 +182,24 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
         }
     }
     const bool staging=scene==0x7c || scene==0x1b;
-    if(od_role()==2 && staging && !pending){
+    if(od_role()==1 && staging && !offered && (!pending || waitAck)){
+        PairChoice choice{};
+        if(od_receive(OD_CHOICE,&choice,sizeof choice) && choice.valid(pairSerial+1)){
+            guestHero=choice.fighter;guestLook=choice.look;
+            if(waitAck && pending){
+                PairRound descriptor=PairRound::from(r,++pairSerial);
+                od_publish(OD_PLAN,&descriptor,sizeof descriptor);
+                offered=true;
+            }
+        }else guestHero=-1;
+    }
+    if(guestMenu()){
         panel=true;continuing=false;
         PairRound offer{};
-        if(t>12 && od_receive(OD_PLAN,&offer,sizeof offer) && offer.serial>pairSerial && offer.unpack(r)){
+        if(t>12 && lockedIn && od_receive(OD_PLAN,&offer,sizeof offer) &&
+           chosen.valid(offer.serial) && offer.serial==pairSerial+1 &&
+           offer.partner==chosen.fighter && offer.costume==chosen.look && offer.unpack(r)){
+            lockedIn=false;
             pairSerial=offer.serial;
             od_publish(OD_ACK,&pairSerial,sizeof pairSerial);
             hide=false;arm();
@@ -192,8 +208,8 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
     }
     if(od_role()==1 && pending && waitAck){
         unsigned ack=0;
-        if(od_receive(OD_ACK,&ack,sizeof ack) && ack==pairSerial){
-            waitAck=false;
+        if(offered && od_receive(OD_ACK,&ack,sizeof ack) && ack==pairSerial){
+            waitAck=false;offered=false;
             printf("Odyssey: guest accepted round %u\n",ack);
         }else{
             started=clockFrame;
@@ -207,7 +223,7 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
     }
     if(pending){
         const int age=clockFrame-started;
-        if((age>1250 || elapsed()>11000) && scene!=0x12 && scene!=0xe){
+        if((age>1250 || elapsed()>(od_role()?60000:11000)) && scene!=0x12 && scene!=0xe){
             manual=applied;pending=false;panel=false;hide=true;
             if(!applied){r.phase=Brief;persist();}
             printf("Odyssey: released menu to player after %d ms\n",elapsed());
@@ -249,13 +265,36 @@ extern "C" int rot_input(uint32_t* buttons){
     }
     if(hide){if(!b)hide=false;*buttons=0;return 1;}
     if(pending){
-        if((press&0x2000) && (scene==0x1b||scene==0x1d||scene==0x7c)){
+        if((press&0x2000) && (!od_role() || (waitAck && !offered)) && (scene==0x1b||scene==0x1d||scene==0x7c)){
+            waitAck=false;
             fastMenu=false;manual=applied;pending=false;panel=false;hide=true;autoPad=0;
             if(!applied){r.phase=Brief;persist();}
         }
         *buttons=autoPad;return 1;
     }
-    if(od_role()==2 && (scene==0x7c||scene==0x1b || panel)){*buttons=0;return 1;}
+    if(od_role()==2 && (guestMenu() || panel)){
+        if(guestMenu() && panel && !lockedIn && press && clockFrame-sceneSince>12){
+            int d=!!(press&0x20)-!!(press&0x80),v=!!(press&0x40)-!!(press&0x10);
+            int& hero=partnerPick.hero;
+            if(!dressing){
+                hero=portraitStep(hero,d,v);
+                if(press&0xc00)hero=(hero+(press&0x800?1:-1)+Count)%Count;
+                if(press&0x4000){dressing=true;fitting=partnerPick.outfits[hero];}
+            }else{
+                int n=looks(hero);
+                fitting=Palettes*((fitting/Palettes+d+n)%n)+(fitting%Palettes+v+Palettes)%Palettes;
+                if(press&0x2000)dressing=false;
+                else if(press&0x4000){
+                    partnerPick.outfits[hero]=fitting;
+                    chosen={pairSerial+1,uint8_t(hero),uint8_t(fitting)};
+                    od_publish(OD_CHOICE,&chosen,sizeof chosen);
+                    dressing=false;lockedIn=true;
+                    printf("Odyssey: guest ready %s costume %d for round %u\n",characters[hero].name,fitting,chosen.serial);
+                }
+            }
+        }
+        *buttons=0;return 1;
+    }
     if(!panel){
         if(scene==0x7c && (press&0x8000)){panel=true;feedback=0;refresh();}
         else return 0;
@@ -370,22 +409,22 @@ extern "C" float rot_tick(unsigned id,float hp,unsigned hz,unsigned action,float
     if(id>=4 || !pos || !pairBattle.load() || !(battle.mask&(1<<id)))return value;
     auto& life=battle.life[id];
     const unsigned offset=OD_ACTORS+sizeof(PairActor)*id;
+    static PairTrack tracks[4];
+    auto& track=tracks[id];
+    auto& last=track.last;
+    unsigned input=id==1?od_input_tick():0;
     if(od_role()==1){
-        PairActor snap{pairSerial,value,pos[0],pos[1],pos[2],unsigned(life.ticks)};
+        bool same=last.serial==pairSerial;
+        float dx=same?pos[0]-last.x:0,dy=same?pos[1]-last.y:0;
+        if(dx*dx+dy*dy>10000)dx=dy=0;
+        PairActor snap{pairSerial,value,pos[0],pos[1],pos[2],same?last.tick+1:1,dx,dy,action,input};
+        last=snap;
         od_publish(offset,&snap,sizeof snap);
     }else if(od_role()==2 && rot_pair_live()){
         PairActor host{};
-        if(od_receive(offset,&host,sizeof host) && host.serial==pairSerial && host.tick &&
-           host.hp>=0 && host.hp<=life.max && std::abs(host.x)<50000 &&
-           std::abs(host.y)<50000 && std::abs(host.z)<50000){
+        if(od_receive(offset,&host,sizeof host) && track.follow(host,pairSerial,life.max,pos,input)){
             life.hp=value=host.hp;
-            // Correct gradual drift. Leave cutscenes, respawns and teleports to the game.
-            float dx=host.x-pos[0],dy=host.y-pos[1],dz=host.z-pos[2];
-            float dist=dx*dx+dy*dy+dz*dz;
-            if(host.tick>10 && life.ticks>10 && value>0 && dist>64 && dist<16000000){
-                float step=std::min(.45f,85.f/std::sqrt(dist));
-                pos[0]+=dx*step;pos[1]+=dy*step;pos[2]+=dz*step;
-            }
+            life.x=pos[0];life.y=pos[1];
         }
     }
     return value;
@@ -604,7 +643,8 @@ static void draw(){
         label(1600,45,47,fmt::format("Run Score    {}",tally(r.score+roundPoints)),545,gold,true,true);
         return;
     }
-    if(od_role()==2 && panel && !loading && !scoreBridge){
+    const bool picking=guestMenu() && panel && !loading && !scoreBridge;
+    if(od_role()==2 && panel && !loading && !scoreBridge && !picking){
         bar(599,false,1010,75);
         label(102,609,48,"PARTY    /    Waiting for host to choose a fight",904,gold);
         return;
@@ -721,8 +761,15 @@ static void draw(){
         help(archive?fmt::format("Memory Discs held    {}",vault.bag[Disc]):uses[cur]);
         keys({{4,"Select"},{1,archive?"Restore":"Use"},{0,"Back"}});return;
     }
-    if(r.phase==Setup||browsing){
-        auto& a=browsing?draft:r;
+    if(picking && lockedIn){
+        title("Player 2 Ready","Waiting for the host to start the fight");
+        featured(chosen.fighter);
+        bar(393,true);label(150,401,62,characters[chosen.fighter].name,785);
+        label(150,517,50,skinName(chosen.fighter,chosen.look),785,gold);
+        help("Both players will load the same matchup automatically.");return;
+    }
+    if((picking && !dressing)||(!picking && (r.phase==Setup||browsing))){
+        auto& a=picking?partnerPick:browsing?draft:r;
         bool random=a.route==Chronicle;
         if(confirmNew){
             title("New Run","Archive your current run and begin?");
@@ -732,8 +779,8 @@ static void draw(){
             help("You will need a Memory Disc to return to the archived run.");
             keys({{1,"Archive and start"},{0,"Cancel"}});return;
         }
-        if(page==2){
-            title("Character Select","Who will you take to the next world?");
+        if(picking||page==2){
+            title("Character Select",picking?"Player 2     /     Pick your fighter":"Who will you take to the next world?");
             model(a.hero,1250,269,360);
             pic(90,1114,416,671,200);
             label(1443,483,58,characters[a.hero].name,480,white,true,true);
@@ -754,7 +801,11 @@ static void draw(){
             float x=77+(row==1?0:49)+(a.hero-rowStart[row])*98,y=581+row*95;
             pic(90,x-59,y-32,236,178);face(a.hero,x-15,y-15,132);
             pic(72,x+50,y+53,83,80);
-            label(x+82,y+78,28,"1P",39,ink,true,true);
+            label(x+82,y+78,28,picking?"2P":"1P",39,ink,true,true);
+            if(picking){
+                help("Choose your partner fighter with the D-pad or L1 and R1.");
+                keys({{4,"Select"},{1,"Costume"}});return;
+            }
             help(Run::hasManga(a.hero)?fmt::format("{}     /     Choose a fighter with the D-pad or L1 and R1.",levels[a.level]):"No playable manga matchup. This fighter uses What If battles.");
             keys({{4,"Select"},{1,"Confirm"},{0,"Back"}});return;
         }
@@ -783,7 +834,7 @@ static void draw(){
         return;
     }
     auto chapter=fmt::format("Chapter {}",r.floor);
-    if(r.phase==Transit){
+    if(!picking && r.phase==Transit){
         title("Funny Valentine","On to the next world!");
         featured(Valentine);
         bar(410,true);label(148,417,62,chapter,820);
@@ -791,24 +842,25 @@ static void draw(){
         help(fmt::format("{}    /    Run Score   {}",maps[r.stage],tally(r.score)));keys({{1,"Continue"}});return;
     }
     if(dressing){
-        int n=looks(r.hero),selected=fitting/Palettes,color=fitting%Palettes;
-        title("Costume Select",fmt::format("{}     {} of {}",characters[r.hero].name,selected+1,n));
+        int who=picking?partnerPick.hero:r.hero;
+        int n=looks(who),selected=fitting/Palettes,color=fitting%Palettes;
+        title("Costume Select",fmt::format("{}     {} of {}",characters[who].name,selected+1,n));
         for(int k=0;k<3;k++){
             if((n==1&&k!=1)||(n==2&&k==0))continue;
             int index=(selected+k-1+n)%n;
             float mid=n==2?688+(k-1)*588.f:960+(k-1)*568.f;
             float d=k==1?446:344,y=k==1?282:337;
-            auto* tex=art.costume(k,wardrobe[r.hero].first+index,color);
+            auto* tex=art.costume(k,wardrobe[who].first+index,color);
             list->AddRectFilled(p(mid-d/2-9,y-9),p(mid+d/2+9,y+d+9),ink);
             list->AddRectFilled(p(mid-d/2-5,y-5),p(mid+d/2+5,y+d+5),k==1?gold:white);
             if(tex)list->AddImage(tex->GetTexRef(),p(mid-d/2,y),p(mid+d/2,y+d),{0,0},{1,1},
                         k==1?white:IM_COL32(180,176,192,255));
-            else face(r.hero,mid-128,y+45,256);
+            else face(who,mid-128,y+45,256);
             if(k==1&&n>1){
                 pic(29,mid-d/2-12,y+190,-78,78);
                 pic(29,mid+d/2+12,y+190,78,78);
             }
-            label(mid,y+d+12,k==1?48:39,skinName(r.hero,Palettes*index+color),478,k==1?gold:white,true,true);
+            label(mid,y+d+12,k==1?48:39,skinName(who,Palettes*index+color),478,k==1?gold:white,true,true);
         }
         for(int c=0;c<Palettes;c++){
             float x=960+(c-1.5f)*102;
@@ -817,7 +869,7 @@ static void draw(){
             label(x,804,42,std::string(1,char('A'+c)),71,c==color?ink:white,true,true);
         }
         help(n>1?"Left / Right    Costume      Up / Down    Color      Colors are approximate.":"Up / Down    Color      This fighter has one costume. Colors are approximate.");
-        keys({{4,"Change"},{1,"Equip"},{0,"Back"}});return;
+        keys({{4,"Change"},{1,picking?"Ready":"Equip"},{0,"Back"}});return;
     }
     if(r.phase==Brief||loading){
         title(r.boss()?"Secret Boss":r.breach?"Page Break":chapter,r.boss()?fmt::format("{}    /    Five upgrades for victory",chapter):fmt::format("{}Part {}    {}",r.fight().remix?"What If     ":"",r.fight().part,r.fight().name));
@@ -831,6 +883,9 @@ static void draw(){
             if(count==1)label(x,766,42,id==OverHeaven?"Secret Boss":"Solo",340,white,true);
             for(int j=1;j<count;j++){
                 int mate=team.ids[first+j];float mid=x+(count==2?0:j==1?-163:163);
+                if(!i && od_role()==1 && guestHero<0){
+                    label(mid,768,39,"P2    Selecting fighter",452,gold,true);continue;
+                }
                 face(mate,mid-157,743,97);
                 if(!i && duo)label(mid+47,768,39,fmt::format("P2  {}",characters[mate].name),238,gold,true);
                 else label(mid+47,768,41,characters[mate].name,211,white,true);
@@ -843,9 +898,10 @@ static void draw(){
         label(962,782,33,fmt::format("HP  {}%     CPU  {}/5",int(r.carry*100+.5f),r.cpu()),340,white,true);
         label(962,825,32,fmt::format("{} pts",tally(r.score)),348,gold,true,true);
         if(loading){
-            const char* what=waitAck?"Waiting for guest in Free Battle":scene==0x7c?"Opening battle":scene==0x1b?"Selecting fighters":scene==0x1d?"Selecting stage":"Loading";
+            const char* what=waitAck?(offered?"Confirming lineup":"Waiting for Player 2 to choose a fighter"):scene==0x7c?"Opening battle":scene==0x1b?"Selecting fighters":scene==0x1d?"Selecting stage":"Loading";
             help(fmt::format("{}{}     {}",what,std::string((clockFrame/10)%3+1,'.'),maps[r.stage]));
-            if(scene==0x7c||scene==0x1b||scene==0x1d)keys({{0,"Manual setup"}});
+            if(waitAck && !offered)keys({{0,"Back"}});
+            else if(!od_role() && (scene==0x7c||scene==0x1b||scene==0x1d))keys({{0,"Manual setup"}});
         }else{
             std::string info=r.boss()?"Win five upgrades and five items.":r.breach?"Win three upgrades and three items.":levels[r.level];
             if(r.drop>=0)info=fmt::format("Found {}",relics[r.drop]);

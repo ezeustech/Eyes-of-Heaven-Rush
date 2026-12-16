@@ -1388,6 +1388,9 @@ typedef struct {
 } RushEcho;
 static RushEcho rush_echo[4];
 static int rush_echo_enabled;
+static int od_visible(unsigned slot){
+    return !rush_echo_enabled || !rush_echo[slot].player;
+}
 typedef unsigned (__attribute__((sysv_abi)) *RushViewSlot)(void);
 
 static uintptr_t rush_echo_mesh(uintptr_t pl) {

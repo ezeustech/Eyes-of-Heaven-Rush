@@ -22,6 +22,20 @@ class PartyTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.a,self.b,self.x = [rp.Profile(Path(tmp.name)/i) for i in ('a','b','x')]
 
+    def test_snapshot_during_write_and_after_leave(self):
+        p=self.make(self.a)
+        p.started=True
+        p.mem[:4]=b'good'
+        self.assertEqual(p.snapshot()[1][:4],b'good')
+        p.mem[rp.TX_SEQ]=(1).to_bytes(8,'little')
+        p.mem[:4]=b'half'
+        self.assertEqual(p.snapshot()[1][:4],b'good')
+        p.mem[rp.TX_SEQ]=(2).to_bytes(8,'little')
+        self.assertEqual(p.snapshot()[1][:4],b'half')
+        p.leave()
+        p.consume(42,1,bytes(rp.FRAME))
+        self.assertFalse(any(p.mem[rp.RX_SEQ]))
+
     def make(self,profile):
         p = rp.Party(profile)
         self.addCleanup(p.leave)
@@ -70,10 +84,10 @@ class PartyTests(unittest.TestCase):
         self.assertNotIn('BB_ODYSSEY_GUEST',p.environment())
         q.mem[:10]=b'guestinput'
         p.mem[:9]=b'hostinput'
-        wait_for(lambda:p.mem[512:522]==b'guestinput' and q.mem[512:521]==b'hostinput')
+        wait_for(lambda:p.mem[rp.FRAME:rp.FRAME+10]==b'guestinput' and q.mem[rp.FRAME:rp.FRAME+9]==b'hostinput')
         q.leave()
         wait_for(lambda:not p.active)
-        self.assertFalse(any(p.mem[1024:1032]))
+        self.assertFalse(any(p.mem[rp.RX_SEQ]))
 
     def test_corrupt_and_stale(self):
         p=self.host()

@@ -71,7 +71,7 @@ class PartyPage:
         self.save_peer = button(f,'Add teammate',self.add_peer)
         self.leave_btn = button(f,'Leave party',self.leave)
         label(row(),'Ready allows the host to start both games. Open Free Battle on each PC.','muted')
-        label(row(),'Host opens Odyssey with Square or F. Guest waits for the fight. Combat sync is experimental.','muted')
+        label(row(),'Host opens Odyssey with Square or F. Guest picks a fighter and costume, then confirms Ready.','muted')
 
         card = a.section(page,'02    /    Friends')
         f = row()

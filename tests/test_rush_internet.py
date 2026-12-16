@@ -30,7 +30,7 @@ class InternetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             net.unpack(box,box.encrypt(net.HEADER.pack(10,3)),True,4)
         with self.assertRaises(ValueError):
-            net.unpack(box,bytes(1024),False,0)
+            net.unpack(box,bytes(FRAME+50),False,0)
 
     def test_invalid_codes(self):
         for bad in ('R2-a','R2-'+encode(bytes(52)),'R2-https://example.org','F-friend'):
@@ -61,11 +61,11 @@ class InternetTests(unittest.TestCase):
                 wait_for(lambda:b.started)
                 a.mem[:FRAME]=os.urandom(FRAME)
                 b.mem[:FRAME]=os.urandom(FRAME)
-                wait_for(lambda:a.mem[512:1024]==b.mem[:FRAME] and b.mem[512:1024]==a.mem[:FRAME])
+                wait_for(lambda:a.mem[FRAME:2*FRAME]==b.mem[:FRAME] and b.mem[FRAME:2*FRAME]==a.mem[:FRAME])
                 self.assertTrue(a.route and b.route)
                 b.leave()
                 wait_for(lambda:not a.active)
-                self.assertFalse(any(a.mem[1024:1032]))
+                self.assertFalse(any(a.mem[2*FRAME:2*FRAME+8]))
             finally:
                 for p in a,b,c:
                     p.leave()

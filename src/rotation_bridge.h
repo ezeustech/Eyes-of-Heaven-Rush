@@ -4,6 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+enum { ROT_PARTY_START = -2 };
 void rot_scene(int scene,uintptr_t setup,uintptr_t base,int result_state,int menu_state,int points);
 int rot_input(uint32_t *buttons);
 int rot_active_allies(void);

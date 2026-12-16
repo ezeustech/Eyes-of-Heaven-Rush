@@ -50,7 +50,7 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0-party.4.2-local'
+VERSION = '0.1.0-party.4.3-local'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases?per_page=100'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'
@@ -1266,7 +1266,7 @@ class Launcher:
                    'Apply the local Anime pack to supported fighters. Each player can choose independently.')
         self.section(f, 'Language')
         self.check(f, 'english_patch', 'English patch',
-                   'Use English on the next launch. Translates supported Russian text and Mode Select labels locally. Some artwork may stay in Russian.')
+                   'Use the restored English interface when installed. Otherwise translate supported Russian text and Mode Select labels locally.')
         self.section(f, 'Startup')
         self.check(f, 'rush_direct', 'Go straight to Mode Select',
                    'Advance startup notices and wait for the title voice. Press Confirm if startup pauses.')

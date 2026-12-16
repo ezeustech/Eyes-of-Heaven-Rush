@@ -46,7 +46,8 @@ static bool manual=false;
 static std::chrono::steady_clock::time_point launch;
 extern "C" int odyssey_preparing(){return fastMenu.load(std::memory_order_relaxed);}
 static int elapsed(){return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-launch).count());}
-static void refresh(){visible=scoreVisible || scoreBridge || panel || (scene==0x7c) || pending || (r.phase==Battle && scene==0x12);}
+static bool routing=false,routed=false,guestHud=false;
+static void refresh(){visible=routing || guestHud || scoreVisible || scoreBridge || panel || (scene==0x7c) || pending || (r.phase==Battle && scene==0x12);}
 static void persist(){
     if(od_role()==2)return;
     saveError=!profile.save(file);
@@ -61,6 +62,11 @@ static void load(){
     duo=pairMode && *pairMode=='1';
     file=std::string(runtime_file_user_dir())+(duo?"/odyssey-pair.dat":"/infinite-rotation.dat");
     if(od_role()!=2 && !profile.load(file))profile.load(file+".bak");
+    if(od_role()){
+        panel=true;
+        hide=true;
+        printf("Odyssey: direct entry for seat %d\n",od_role());
+    }
     printf("Odyssey: Free Battle ready, %d characters, %d encounters\n",Count,N);
 }
 static void arm(){
@@ -149,6 +155,18 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
 
     autoPad=0;
     scoreVisible=false;
+    if(scene!=0xe || resultState>=0 || !applied)guestHud=false;
+    // Enter Free Battle once from the initial, unobstructed Mode Select.
+    // Never send menu input on a later visit or after a stack change.
+    if(next==ROT_PARTY_START && !routed && !loaded && od_role()){
+        routed=routing=true;
+        printf("Odyssey: opening party menu\n");
+    }
+    if(routing){
+        if(next!=ROT_PARTY_START || t>=230)routing=false;
+        else if(t>=116 && t<121)autoPad=0x20;
+        else if(t>=157 && t<162)autoPad=0x4000;
+    }
     if(scene!=0xe || r.phase!=Battle){
         scoreBridge=false;resultAt=menuAt=0;
     }else if(resultState>=4){
@@ -259,6 +277,10 @@ extern "C" int rot_active_allies(){
 extern "C" int rot_input(uint32_t* buttons){
     std::lock_guard lk(gate);
     int b=int(*buttons),press=b&~inputLast;inputLast=b;
+    if(routing){
+        if(press&0x2000){routing=false;autoPad=0;hide=true;refresh();}
+        *buttons=autoPad;return 1;
+    }
     if(scoreBridge){
         if(press&0x2000){scoreBridge=false;scoreBypass=true;autoPad=0;hide=true;refresh();}
         *buttons=autoPad;return 1;
@@ -408,6 +430,8 @@ extern "C" float rot_tick(unsigned id,float hp,unsigned hz,unsigned action,float
     float value=battle.tick(r,id,hp,hz);
     if(id>=4 || !pos || !pairBattle.load() || !(battle.mask&(1<<id)))return value;
     auto& life=battle.life[id];
+    if(id==1 && od_role()==2 && !resultAt && !scoreVisible)
+        guestHud=od_in_fight(pairSerial)!=0;
     if(od_actor_frame(pairSerial,id,life.max,&value,pos,action)){
         life.hp=value;
         life.x=pos[0];life.y=pos[1];
@@ -566,7 +590,7 @@ struct Art {
 static void draw(){
     std::lock_guard lk(gate);
     bool loading=pending||(r.phase==Battle && scene==0x12);
-    if(!scoreVisible&&!scoreBridge&&!panel&&!loading&&scene!=0x7c)return;
+    if(!routing&&!guestHud&&!scoreVisible&&!scoreBridge&&!panel&&!loading&&scene!=0x7c)return;
     static Art art;
     art.open();
     auto list=ImGui::GetForegroundDrawList();
@@ -609,6 +633,34 @@ static void draw(){
         pic(128+id,x+d*.044f,y+d*.044f,d*.912f,d*.912f);
         pic(122,x,y,d,d,ring%3*120,ring/3*136+8,120,120);
     };
+    if(guestHud && !scoreVisible && !scoreBridge && !panel && !loading){
+        const auto& hp=battle.life[1];
+        if(hp.max<=0 || guestHero<0 || guestHero>=Count)return;
+        float f=std::clamp(hp.hp/hp.max,0.f,1.f);
+        auto slab=[&](float l,float y,float w,float h,unsigned color){
+            list->AddQuadFilled(p(l+12,y),p(l+w+12,y),p(l+w,y+h),p(l,y+h),color);
+        };
+        slab(68,42,442,77,ink);
+        slab(73,46,432,68,IM_COL32(36,21,68,242));
+        slab(143,49,65,36,gold);
+        label(181,48,35,"2P",50,ink,true,true);
+        label(228,46,37,characters[guestHero].name,184,white,false,true);
+        label(460,49,30,fmt::format("{}%",int(f*100+.5f)),77,gold,true,true);
+        slab(139,89,348,21,ink);
+        if(f>0)slab(142,92,342*f,15,f>.25f?IM_COL32(91,234,153,255):IM_COL32(255,85,91,255));
+        for(int i=1;i<10;i++)list->AddLine(p(154+i*34.2f,92),p(142+i*34.2f,107),ink,2*s);
+        face(guestHero,48,26,107);
+        return;
+    }
+    if(routing){
+        list->AddRectFilled({0,0},size,ink);
+        pic(7,0,0,1920,1080);
+        pic(100,-120,566,2164,514);
+        bar(439,true,1470,148);
+        label(918,451,111,"Bizarre Odyssey",1010,gold,true,true);
+        label(918,615,44,od_role()==1?"Opening your run":"Opening fighter select",940,white,true,true);
+        return;
+    }
     auto itemArt=[&](int item,float x,float y,float d){
         if(item==Arrow||item==Pizza||item==Stone){
             pic(item==Arrow?125:item==Pizza?126:127,x-d*.6f,y-d*.54f,d*1.2f,d*1.08f);

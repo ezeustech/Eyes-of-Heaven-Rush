@@ -31,23 +31,35 @@ void od_publish(unsigned offset,const void *data,size_t length){
         ReleaseSRWLockExclusive(&od_tx_lock);
     }
 }
-int od_receive(unsigned offset,void *data,size_t length){
+// A writer can be preempted between the odd/even sequence writes. Keep
+// the most recent complete snapshot for the normal link freshness window.
+// A transient collision must not return player two to AI or end a barrier.
+static unsigned char od_rx[OD_FRAME];
+int od_receive_phase(unsigned offset,void *data,size_t length,unsigned required){
     if(!od_map || offset>=OD_FRAME || length>OD_FRAME-offset)return 0;
     volatile uint64_t *seq=(volatile uint64_t*)(od_map+2*OD_FRAME);
     AcquireSRWLockExclusive(&od_lock);
-    int ok=0;
     for(int i=0;i<4;i++){
         uint64_t s=*seq;
-        if(!s || (s&1))continue;
+        if(!s || s==od_serial)break;
+        if(s&1)continue;
+        unsigned char next[OD_FRAME];
         MemoryBarrier();
-        memcpy(data,od_map+OD_FRAME+offset,length);
+        memcpy(next,od_map+OD_FRAME,OD_FRAME);
         MemoryBarrier();
         if(s!=*seq)continue;
-        uint64_t now=GetTickCount64();
-        if(s!=od_serial){od_last=now;od_serial=s;}
-        ok=now-od_last<600;
+        memcpy(od_rx,next,sizeof next);
+        od_last=GetTickCount64();
+        od_serial=s;
         break;
     }
+    unsigned resume;
+    memcpy(&resume,od_rx+OD_RESUME,sizeof resume);
+    int ok=od_serial && GetTickCount64()-od_last<600 && (!required || resume==required);
+    if(ok)memcpy(data,od_rx+offset,length);
     ReleaseSRWLockExclusive(&od_lock);
     return ok;
+}
+int od_receive(unsigned offset,void *data,size_t length){
+    return od_receive_phase(offset,data,length,0);
 }

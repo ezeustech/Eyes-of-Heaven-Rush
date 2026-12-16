@@ -197,16 +197,53 @@ def generate(game):
                     yield index,pos,lettering(w,h,*label)
 
 
-def build(game,out):
+# Optional, local-only import from the earlier EU English conversion. Both the
+# overlay and the affected bytes of the selected dump must match the reference.
+# Never apply offsets to a different region, a clean copy or another text mod.
+UI_DIGEST = '66b766d05628bd07f7326eb3ece6ad3dec0cecfcf4634f16ef15efe781095e8b'
+SOURCE_DIGEST = '7be4b27692078073fbe89b7ee1e8b146a71ea89604cf6aaad89f9e4814ff4d1f'
+
+
+def original_ui(game, path):
+    if not path or not path.is_file() or path.stat().st_size != 53149040:
+        return None
+    data = path.read_bytes()
+    if sha(data) != UI_DIGEST:
+        return None
+    digest = hashlib.sha256()
+    cursor = 8
+    for index, size in enumerate((2839002912,1341546560)):
+        region = game / f'data/sim/dataRegion{index}.cpk'
+        if not region.is_file() or region.stat().st_size != size:
+            return None
+        with region.open('rb') as stream:
+            while cursor < len(data):
+                target, offset, length = struct.unpack_from('<III',data,cursor)
+                if target != index:
+                    break
+                stream.seek(offset)
+                digest.update(stream.read(length))
+                cursor += 12 + length
+    if cursor == len(data) and digest.hexdigest() == SOURCE_DIGEST:
+        print('English: restored local English text and interface artwork.')
+        return data
+    return None
+
+
+def build(game,out,ui=None):
     files=[Path(__file__),PHRASES,*(game/'data/sim').glob('dataRegion*.cpk')]
+    if ui and ui.is_file():
+        files.append(ui)
     fingerprint=sha(repr([(str(p.resolve()),p.stat().st_size,p.stat().st_mtime_ns) for p in files]).encode())
     stamp=out.with_suffix('.sha256')
     if stamp.exists() and out.exists() and stamp.read_text()==fingerprint+' '+sha(out.read_bytes()):
         return
-    output=bytearray(b'RUSHEN01')
-    for index,pos,data in generate(game):
-        output.extend(struct.pack('<III',index,pos,len(data)))
-        output.extend(data)
+    output=original_ui(game,ui)
+    if output is None:
+        output=bytearray(b'RUSHEN01')
+        for index,pos,data in generate(game):
+            output.extend(struct.pack('<III',index,pos,len(data)))
+            output.extend(data)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as folder:
         temp=Path(folder)/'english.cache'
@@ -217,4 +254,4 @@ def build(game,out):
 
 
 if __name__=='__main__':
-    build(Path(sys.argv[1]),Path(sys.argv[2]))
+    build(Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]) if len(sys.argv)>3 else None)

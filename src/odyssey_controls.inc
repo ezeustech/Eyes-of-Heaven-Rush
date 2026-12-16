@@ -31,6 +31,10 @@ static uint64_t od_last_input;
 static int od_fresh;
 static unsigned od_last_life,od_intro;
 
+int od_in_fight(unsigned serial){
+    return serial && serial==od_round && od_intro==3 && od_steps>0;
+}
+
 int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *pos,unsigned action){
     if(!serial || id>=4 || !pos || !hp)return 0;
     if(!id){
@@ -132,7 +136,7 @@ static OdysseyPartner od_read_controls(unsigned serial){
     OdysseyPartner p={.lx=128,.ly=128,.rx=128,.ry=128,.connected=1};
     OdHistory h;
     unsigned prev=od_remote.tick;
-    if(serial && od_receive(OD_INPUT,&h,sizeof h) && od_next_sample(&h,serial,&od_remote,&p)){
+    if(serial && od_receive_phase(OD_INPUT,&h,sizeof h,od_intro==3?serial:0) && od_next_sample(&h,serial,&od_remote,&p)){
         uint64_t now=GetTickCount64();
         if(prev!=od_remote.tick)od_last_input=now;
         if(now-od_last_input>220)p=(OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128,.connected=1};
@@ -182,11 +186,21 @@ static void od_begin_step(unsigned serial){
         OdProgress empty={0};
         od_publish(OD_PROGRESS,&empty,sizeof empty);
         if(od_role()==1)od_publish(OD_STEPS,&od_stream,sizeof od_stream);
+        else {
+            od_sent=(OdHistory){0};
+            od_publish(OD_INPUT,&od_sent,sizeof od_sent);
+        }
+        // Publish readiness last. Neither peer may read the old input or
+        // step window after its local gameplay tick resets to one.
         od_publish(OD_RESUME,&serial,sizeof serial);
         uint64_t started=GetTickCount64();
         unsigned other=0;
-        while(rot_pair_live() && GetTickCount64()-started<15000){
-            if(od_receive(OD_RESUME,&other,sizeof other) && other==serial)break;
+        uint64_t live=started;
+        while(GetTickCount64()-started<30000){
+            if(rot_pair_live()){
+                live=GetTickCount64();
+                if(od_receive(OD_RESUME,&other,sizeof other) && other==serial)break;
+            }else if(GetTickCount64()-live>=2000)break;
             Sleep(2);
         }
         od_intro=3;
@@ -221,7 +235,7 @@ static void od_begin_step(unsigned serial){
     uint64_t end=GetTickCount64()+budget;
     for(;;){
         OdStream packets;
-        if(od_receive(OD_STEPS,&packets,sizeof packets)){
+        if(od_receive_phase(OD_STEPS,&packets,sizeof packets,od_intro==3?serial:0)){
             const OdStep *s=od_next_step(&packets,serial,od_seen);
             if(s){
                 od_gaps+=s->tick-od_seen-1;

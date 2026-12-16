@@ -1,5 +1,5 @@
 """Build a local UI cache from the installed EU data. Run from the repository root."""
-import re, struct
+import os, re, struct
 from pathlib import Path
 from PIL import Image
 from rush_archive import cache, source, toc, target
@@ -7,7 +7,26 @@ from rush_archive import cache, source, toc, target
 def read(pack,offset,size):
     with pack.open('rb') as stream:
         stream.seek(offset)
-        return stream.read(size)
+        data=stream.read(size)
+    # The sprite sheet is extracted offline, before the runtime file overlay.
+    # Use the same translated title tiles in Odyssey and the native menu.
+    overlay=os.environ.get('BB_RUSH_ENGLISH_CACHE')
+    if overlay and pack.name=='dataRegion0.cpk' and offset==2667630592:
+        with open(overlay,'rb') as patches:
+            if patches.read(8)!=b'RUSHEN01':
+                return data
+            while header:=patches.read(12):
+                if len(header)!=12:
+                    break
+                region,pos,n=struct.unpack('<III',header)
+                start=pos-offset
+                if not region and start>=0 and start+n<=len(data):
+                    payload=patches.read(n)
+                    if len(payload)==n:
+                        data=data[:start]+payload+data[start+n:]
+                else:
+                    patches.seek(n,1)
+    return data
 
 def texture(file,index):
     data=read(*file)

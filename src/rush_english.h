@@ -11,7 +11,7 @@ typedef struct {
     uint32_t offset, length;
     unsigned char *bytes;
 } RushEnglishRange;
-static RushEnglishRange english_ranges[32];
+static RushEnglishRange english_ranges[320];
 static unsigned english_count;
 
 static void load_english(const char *path) {
@@ -25,9 +25,9 @@ static void load_english(const char *path) {
         uint32_t header[3];
         size_t n=fread(header,1,sizeof header,f);
         if (!n && feof(f)) break;
-        if (n!=sizeof header || count>=32) goto invalid;
+        if (n!=sizeof header || count>=320) goto invalid;
         uint32_t region=header[0],offset=header[1],length=header[2];
-        if (region>1 || !length || length>4*1024*1024 || (total+=length)>16*1024*1024 ||
+        if (region>1 || !length || length>4*1024*1024 || (total+=length)>64*1024*1024 ||
             (uint64_t)offset+length>(region?1341546560ULL:2839002912ULL)) goto invalid;
         unsigned char *bytes=malloc(length);
         if (!bytes) goto invalid;

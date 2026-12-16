@@ -271,7 +271,7 @@ def main():
         env.pop('BB_RUSH_ENGLISH_CACHE',None)
         if env.get('BB_RUSH_ENGLISH')=='1':
             english = out_root / 'rush' / 'english.cache'
-            run_script('rush_english.py',game,english)
+            run_script('rush_english.py',game,english,PORT/'mods'/'english-ui.cache')
             env['BB_RUSH_ENGLISH_CACHE'] = str(english.resolve())
         if env.get('BB_RUSH_BALANCE') is not None:
             archive = out_root / 'rush' / 'data0.cpk'

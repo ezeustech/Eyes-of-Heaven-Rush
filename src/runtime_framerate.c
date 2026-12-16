@@ -118,6 +118,7 @@ static void rush_battle_rate(uintptr_t base, volatile int32_t *interval) {
 /* A bounded, one-time sequence. Only confirm known startup scenes on the
  * tested release, never a nested dialog on top of the title or Mode Select. */
 #include "rotation_bridge.h"
+#include "odyssey_link.h"
 static void rush_boot(uintptr_t base) {
     static int active=-1,previous=-1,phase;
     static double since,start;
@@ -224,6 +225,10 @@ void runtime_framerate_flag_wait(const void *ret) {
         uintptr_t m=read_field(base+0x22379e0);
         int mode=(int)read_field(read_field(m+0x78)+0x130);
         int child=mode==0x7b ? (int)read_field(read_field(m+0x90)+0x130) : 0;
+        // The empty Mode Select stack is distinct from overlays, prompts and game scenes.
+        if(od_role() && mode==0x7b && !child &&
+           !read_field(m+0x80) && !read_field(m+0x88) && !read_field(m+0x90))
+            child=ROT_PARTY_START;
         uintptr_t config=child==0x1d ? read_field(read_field(base+0x2237198)+0x25b0) : 0;
         int result_state=-1,menu_state=-1,points=-1;
         if(child==0xe){

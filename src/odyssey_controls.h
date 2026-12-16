@@ -8,6 +8,13 @@ typedef struct {
     int16_t sticks[8];
 } OdysseyFighterInput;
 
+// During a host-side action pause, the guest's local camera can leave
+// locomotion active. Keep button edges (including frozen R1 counters)
+// and the camera stick intact until the host resumes this fighter.
+static inline void odyssey_hold_movement(OdysseyFighterInput *frame) {
+    for(unsigned i=0;i<4;i++)frame->sticks[i]=0;
+}
+
 static inline int odyssey_axis(int v) {
     return (v-128)*32767/(v>=128?127:128);
 }

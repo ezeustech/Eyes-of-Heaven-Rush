@@ -1,7 +1,18 @@
 #include "../src/odyssey_sync.h"
+#include "../src/odyssey_controls.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    OdysseyFighterInput reader={0};
+    OdysseyPartner frozen={.buttons=0xc00,.lx=255,.ly=0,.rx=0,.ry=128,.connected=1};
+    odyssey_frame(&reader,frozen);
+    assert(reader.sticks[0] && reader.sticks[3] && reader.sticks[6]);
+    odyssey_hold_movement(&reader);
+    for(int i=0;i<4;i++)assert(!reader.sticks[i]);
+    assert(reader.sticks[6] && reader.held==0xc00 && reader.pressed==0xc00);
+    odyssey_frame(&reader,frozen);
+    assert(!reader.pressed && !reader.released && reader.sticks[0] && reader.sticks[3]);
+
     OdRoll a_rolls[256]={0},b_rolls[256]={0};
     for(unsigned i=0;i<300;i++){
         uint32_t roll=od_roll(a_rolls,124,333,0);

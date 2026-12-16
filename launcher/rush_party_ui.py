@@ -144,7 +144,7 @@ class PartyPage:
         return bool(self.party and self.party.active)
 
     def connect(self, host, expected=None):
-        if self.app.process or self.active():
+        if self.app.updating or self.app.importing or self.app.process or self.active():
             raise ValueError('Close the game and leave the current party first.')
         token = '' if host else self.code.get().strip()
         if not host and not token:
@@ -224,7 +224,7 @@ class PartyPage:
         self.info.set(self.error or text)
         self.seats.set(status)
         can = live and bool(peer) and not p.started
-        free = not live and not self.app.process
+        free = not live and not self.app.process and not self.app.updating and not self.app.importing
         for btn,on in [(self.host,free),(self.join,free),(self.leave_btn,bool(p)),
                        (self.copy_btn,live and p.invite),(self.ready,can),
                        (self.start,can and p.host and p.ready and p.theirs),

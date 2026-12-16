@@ -25,9 +25,15 @@ with tempfile.TemporaryDirectory() as scratch:
                 assert env['BB_RUSH_FIXED_FPS'] == '30'
                 assert env['BB_GAME_VOLUME'] == '10'
     asset = dict(name=ui.ASSET, digest='sha256:' + 'a'*64,
-                 browser_download_url=f'{ui.RELEASES_PAGE}/download/v1.0.0/{ui.ASSET}')
-    release = dict(tag_name='v1.0.0', assets=[asset])
-    assert ui.release_info(release)[0] == '1.0.0'
+                 browser_download_url=f'{ui.RELEASES_PAGE}/download/v1.0.0-party.10/{ui.ASSET}')
+    release = dict(tag_name='v1.0.0-party.10', prerelease=True, assets=[asset])
+    assert ui.release_info(release)[0] == '1.0.0-party.10'
+    def build(tag,**kw):
+        changed = dict(asset,browser_download_url=f'{ui.RELEASES_PAGE}/download/{tag}/{ui.ASSET}')
+        return dict(release,tag_name=tag,assets=[changed],**kw)
+    assert ui.newest_party([build('v1.0.0-party.9'),build('v9.0.0-party.11',draft=True),
+                            build('v5.0.0',prerelease=False),release,build('v1.0.0-party.11',prerelease=False)])[0]=='1.0.0-party.10'
+    assert not ui.version_tuple('0.1.0-party.9') >= ui.version_tuple('0.1.0-party.10')
     for wrong in (dict(digest=''), dict(name='other.zip'), dict(browser_download_url='https://example.com/')):
         try:
             ui.release_info(dict(release, assets=[dict(asset, **wrong)]))
@@ -39,7 +45,7 @@ with tempfile.TemporaryDirectory() as scratch:
         with zipfile.ZipFile(file, 'w') as package:
             for item in ['PS4Port.exe', 'run.py', 'rush.txt', 'bin/bb-probe.exe', bad]:
                 if item:
-                    package.writestr('Eyes-of-Heaven-Rush/'+item, b'x')
+                    package.writestr('Rush-Party-Internet/'+item, b'x')
         try:
             ui.extract_update(file, 'b'*64)
         except OSError:

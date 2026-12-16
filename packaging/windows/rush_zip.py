@@ -14,8 +14,15 @@ with zipfile.ZipFile(asset, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel
             raise ValueError(rel)
         if not path.is_file():
             continue
-        if path.suffix.lower() in {'.cpk', '.pkg', '.log', '.sfo', '.bc3', '.xfbin'}:
+        forbidden = {'.cpk','.pkg','.pfs','.log','.sfo','.bc3','.xfbin','.prx','.sprx',
+                     '.trp','.bin','.elf','.self','.dat','.key','.ini','.json','.iso','.img'}
+        if (path.suffix.lower() in forbidden or
+                {'sce_sys','sce_module','savedata','user','out','sim'} & {p.lower() for p in rel.parts} or
+                (path.suffix.lower()=='.zip' and rel.as_posix()!='_internal/base_library.zip')):
             raise ValueError(rel)
+        with path.open('rb') as entry:
+            if entry.read(4)==b'\x7fCNT':
+                raise ValueError(f'Unexpected package in {rel}')
         if rel.parts[0] == 'bin' and path.suffix.lower() not in {'.exe', '.dll'}:
             raise ValueError(rel)
         archive.write(path, 'Rush-Party-Internet/' + rel.as_posix())

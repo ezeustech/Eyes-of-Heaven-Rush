@@ -282,6 +282,10 @@ def main():
         trophy_dir = out / 'trophy'
         language = env.get('BB_LANGUAGE', '1')
         run_script('trophies.py', game, '--out', trophy_dir, '--lang', language if language.isdigit() else '1')
+        if args == ['--prepare-only']:
+            isa_rewrite_args(probe, out)
+            print('Local game preparation complete.')
+            return 0
         this = ['--run'] if getattr(sys, 'frozen', False) else [str(Path(__file__).resolve())]
         env['BB_EXE'] = exe
         # Byte patches for this game (bb-probe --patches, BBPATCH2 files): none in the generic base.

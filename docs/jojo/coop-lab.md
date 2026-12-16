@@ -1,10 +1,10 @@
 # Rush Party • Two-player preview
 
-Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and picks the encounters and rewards. The guest plays the partner. This is an experimental Internet and LAN build (0.1.0-party.2). The preview has its own settings and saves, and automatic release updates are disabled.
+Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and picks the encounters and rewards. The guest plays the partner. This is an experimental Internet and LAN build. The preview has its own settings and saves. It checks for new Party releases when opened and installs verified updates while idle. Both options are on by default in Advanced.
 
 ## Connect
 
-1. Both players extract the same preview ZIP into separate new folders on their own PCs. Each needs their own supported EU CUSA04909 version 1.00 game folder. Open PS4Port.exe and set it on the Game page. Run solo once to finish local preparation, then exit the game.
+1. Each player extracts the same preview ZIP to a writable folder and opens **PS4Port.exe**. Under **Game**, select **Import PKG** for your own supported EU CUSA04909 version 1.00 dump, or browse to an extracted folder. Choose a separate destination for the game. Allow 10 GiB for the game and 5 GiB for Rush. Enable **Bizarre Odyssey** and **Rush Combat** on Home.
 2. Open **Party & friends** on both PCs. Enter display names. Leave **Host via** set to **Internet**. There is no VPN, account or router setup. To play locally instead, select the host's LAN address.
 3. On the host, press **Host party** and wait for the R2 code. **Copy invite** and send it privately. One guest can use it within ten minutes. Anyone with an unrestricted invite can join first.
 4. The guest copies the full invite and clicks **Join party**. An empty invite field uses the clipboard when clicked. The guest can also paste the code and press Enter. Check the name and friend code. Both players click **Ready**. This authorizes the host to launch both local games using **Start together**. Keep both launchers open. Party sessions use Rush Combat, Odyssey and 30 FPS.

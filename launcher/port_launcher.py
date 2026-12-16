@@ -50,12 +50,12 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0-party.2'
+VERSION = '0.1.0-party.3'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
-RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
+RELEASES_API = f'https://api.github.com/repos/{REPO}/releases?per_page=100'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'
-ASSET = 'Eyes-of-Heaven-Rush-win64.zip'
-UPDATES = RUSH and '-party' not in VERSION
+ASSET = 'Rush-Party-Internet.zip'
+UPDATES = RUSH
 UPDATE_DIR = PORT_DIR / 'out' / 'updates'
 # Never copied over an installation by an update (the package does not hold them either).
 USER_FILES = ('user', 'out', 'art', 'bbport.ini', 'input.ini', 'last_run.log', 'launcher_settings.json')
@@ -638,7 +638,8 @@ class Launcher:
         self.info = None
         self.update_box = None
         self.update_offer = self.update_text = None  # shown again after a language change
-        self.updating = False
+        self.updating = self.importing = False
+        self.pending_install = None
         self.reader = None
         self.closed = False
         root.title(f'{NAME}   /   {VERSION}')
@@ -650,7 +651,8 @@ class Launcher:
         self.load_fonts()
         self.style()
         self.build()
-        self.show('party' if RUSH and '--party' in sys.argv[1:] else 'rush' if RUSH and '--rush-settings' in sys.argv[1:] else 'play')
+        initial = 'game' if RUSH and not game_available(self.app) else 'play'
+        self.show('party' if RUSH and '--party' in sys.argv[1:] else 'rush' if RUSH and '--rush-settings' in sys.argv[1:] else initial)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.drain_output)
         root.after(150, self.detect_controller)
@@ -1162,8 +1164,74 @@ class Launcher:
         c.create_image(0, 0, anchor='nw', image=self._strip)
         c.create_rectangle(0, h-self.px(4), w, h, fill=HIGHLIGHT, outline='')
 
+    def choose_pkg(self):
+        if self.updating or self.busy():
+            self.messagebox.showinfo(NAME,'Finish updates, close the game and leave any party before importing.')
+            return
+        pkg = self.filedialog.askopenfilename(title='Select your EU 1.00 base game',
+                                              filetypes=[('PS4 game package','*.pkg')])
+        if not pkg:
+            return
+        folder = self.filedialog.askdirectory(title='Choose where to create a new game folder',
+                                               initialdir=str(Path(pkg).parent))
+        if not folder or self.updating or self.busy():
+            return
+        from rush_import import import_game
+        self.importing = True
+        self.play_button.configure(state='disabled')
+        self.pkg_button.configure(state='disabled')
+        self.set_log('')
+        def report(text):
+            def display():
+                self.pkg_status.set(text)
+                self.status.configure(text=text,fg=HIGHLIGHT)
+                self.append(text+'\n')
+            self.ui_calls.put(display)
+        def log(text):
+            self.ui_calls.put(lambda:self.append(text))
+        def done(game,error):
+            self.importing = False
+            self.play_button.configure(state='normal')
+            self.pkg_button.configure(state='normal')
+            if error:
+                self.pkg_status.set('Setup stopped. See Log for details.')
+                self.status.configure(text='Check the Game page.',fg=HIGHLIGHT)
+                self.append(error+'\n')
+                self.messagebox.showerror('Game setup',error)
+                return
+            self.var('game_dir').set(str(game))
+            self.save_settings()
+            self.refresh()
+            self.pkg_status.set('Ready. Your original PKG is unchanged.')
+            self.show('play')
+            self.messagebox.showinfo('Game ready','Your local files are ready. Enable Bizarre Odyssey and Rush Combat on Home, then open Party & friends.')
+        def work():
+            try:
+                target=import_game(pkg,folder,PORT_DIR,DATA_DIR,run_command(),os.environ.copy(),report,log)
+            except Exception as exc:
+                self.ui_calls.put(lambda msg=str(exc):done(None,msg))
+            else:
+                self.ui_calls.put(lambda:done(target,None))
+        threading.Thread(target=work,daemon=True).start()
+
     def build_game(self):
-        f = self.page('game', _('Game'), _('Your own decrypted dump of the game.'))
+        f = self.page('game', _('Game'), 'Use your own EU CUSA04909 v1.00 base game. All game data stays on this PC.' if RUSH else _('Your own decrypted dump of the game.'))
+        if RUSH:
+            self.section(f,'Set up from a PKG',top=6)
+            card=self.target(f)
+            holder=self.tk.Frame(card,bg=CARD)
+            holder.grid(row=self.next_row(card),column=0,columnspan=2,sticky='ew',pady=(5,6))
+            self.pkg_button=self.pill(holder,'Import PKG',self.choose_pkg,kind='primary')
+            self.pkg_button.pack(side='left',padx=(0,16))
+            if self.importing:
+                self.pkg_button.configure(state='disabled')
+            if not hasattr(self,'pkg_status'):
+                self.pkg_status=self.tk.StringVar(value='Choose a PKG, then a destination outside the launcher.')
+            self.tk.Label(holder,textvariable=self.pkg_status,bg=CARD,fg=HIGHLIGHT,font=self.font_ui_sm,wraplength=self.px(460),justify='left').pack(side='left')
+            self.tk.Label(card,text='Downloads verified Orbis to extract supported dumps. Allow 10 GiB for the game and 5 GiB for Rush.',
+                          bg=CARD,fg=MUTED,font=self.font_ui_sm,wraplength=self.px(630),justify='left').grid(
+                          row=self.next_row(card),column=0,columnspan=2,sticky='w')
+            self.section(f,'Game and save folders')
         self.folder(f, 'game_dir', _('Game folder'), _('The folder with eboot.bin'),
                     _('The folder with eboot.bin, sce_sys and sce_module.'),
                     on_change=self.refresh)
@@ -1622,7 +1690,7 @@ class Launcher:
             self.section(f, _('Updates'))
             self.check(f, 'check_updates', _('Look for a new version when the launcher starts'))
             self.check(f, 'auto_install', 'Install verified releases automatically',
-                       'When idle, download the latest version from GitHub, verify it and restart Rush.')
+                       'Checks the Party preview channel. Updates wait for setup, games and parties to finish.')
             card = self.target(f)
             holder = self.tk.Frame(card, bg=CARD)
             holder.grid(row=self.next_row(card), column=0, columnspan=2, sticky='w', pady=(12, 0))
@@ -1674,7 +1742,7 @@ class Launcher:
         s = self.current()
         self.info = info = game_info(game_folder(s))
         if not info:
-            ready = _('Choose the game folder (the one with eboot.bin) on the Game page.')
+            ready = 'Open Game to import a PKG or select an extracted folder.' if RUSH else _('Choose the game folder (the one with eboot.bin) on the Game page.')
         else:
             ready = f"{info['id']}    /    {_('version')} {info['version']}    /    {s['window_size']}"
         self.ready.configure(text=ready)
@@ -1819,7 +1887,11 @@ class Launcher:
 
     def party_available(self):
         self.collect()
-        if self.process or self.updating:
+        if self.process or self.updating or self.importing:
+            return False
+        if not self.app.get('mod_odyssey') or not self.app.get('mod_balance'):
+            self.show('play')
+            self.messagebox.showinfo(NAME,'Enable Bizarre Odyssey and Rush Combat on Home to ready up.')
             return False
         if not game_available(self.app):
             self.show('game')
@@ -1831,7 +1903,7 @@ class Launcher:
         if not party and self.party_page and self.party_page.active():
             self.show('party')
             return
-        if self.process or self.updating:
+        if self.process or self.updating or self.importing:
             return
         self.collect()
         folder = game_folder(self.app)
@@ -1917,6 +1989,7 @@ class Launcher:
             self.drain_once()
             if self.party_page:
                 self.party_page.poll()
+            self.try_auto_install()
         except Exception as failure:  # noqa: BLE001
             print(f'launcher: {failure!r}', file=sys.stderr)
         self.root.after(100, self.drain_output)
@@ -2137,11 +2210,21 @@ class Launcher:
         def show():
             if version_tuple(version) > version_tuple(VERSION):
                 self.offer_update(version, url, page, body)
-                if not manual and FROZEN and url and self.var('auto_install').get() and not self.process:
-                    self.install_update(version, url, page, automatic=True)
+                if not manual and FROZEN and url and self.var('auto_install').get():
+                    self.pending_install = (version,url,page)
+                    self.try_auto_install()
             elif manual:
                 self.messagebox.showinfo(NAME, _('You have the latest version ({}).').format(VERSION))
         self.ui_calls.put(show)
+
+    def busy(self):
+        return bool(self.process or self.importing or (self.party_page and self.party_page.active()))
+
+    def try_auto_install(self):
+        if self.pending_install and not self.updating and not self.busy():
+            pending,self.pending_install = self.pending_install,None
+            if self.var('check_updates').get() and self.var('auto_install').get():
+                self.install_update(*pending,automatic=True)
 
     def offer_update(self, version, url, page, body=''):
         if self.update_box and self.update_box.winfo_exists():
@@ -2174,8 +2257,8 @@ class Launcher:
     def install_update(self, version, url, page, automatic=False):
         if self.updating:
             return
-        if self.process:
-            self.messagebox.showinfo(NAME, _('Close the game before updating.'))
+        if self.busy():
+            self.messagebox.showinfo(NAME, 'Finish setup, close the game and leave your party before updating.')
             return
         if not FROZEN or not url:  # a source tree updates with git
             webbrowser.open(page)
@@ -2185,6 +2268,7 @@ class Launcher:
                 'are kept.').format(version)):
             return
         self.update_button.configure(state='disabled')
+        self.pending_install = None
         self.updating = True
 
         def progress(percent):
@@ -2306,6 +2390,9 @@ class Launcher:
             pass
 
     def close(self):
+        if self.importing:
+            self.messagebox.showinfo(NAME, 'Finish importing your PKG before closing the launcher.')
+            return
         try:
             self.collect()
         except Exception:  # never keep the window open over a settings problem
@@ -2379,13 +2466,28 @@ def latest_release():
     request = urllib.request.Request(RELEASES_API, headers={'Accept': 'application/vnd.github+json',
                                                             'User-Agent': 'ps4port-launcher'})
     with urllib.request.urlopen(request, timeout=15) as response:
-        release = json.load(response)
-    return release_info(release)
+        releases = json.load(response)
+    return newest_party(releases)
+
+
+def newest_party(releases):
+    if not isinstance(releases, list):
+        raise ValueError('Invalid release feed')
+    candidates = []
+    for item in releases:
+        try:
+            candidates.append(release_info(item))
+        except (ValueError,TypeError,KeyError):
+            continue
+    if not candidates:
+        raise ValueError('No published Party build with a verified ZIP was found.')
+    return max(candidates,key=lambda item:version_tuple(item[0]))
 
 
 def release_info(release):
     tag = release['tag_name']
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+    if (release.get('draft') or release.get('prerelease') is not True
+            or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-party\.[0-9]+', tag)):
         raise ValueError('Unexpected release tag')
     url = f'{RELEASES_PAGE}/download/{tag}/{ASSET}'
     for asset in release.get('assets', []):
@@ -2400,7 +2502,7 @@ def extract_update(archive, expected):
     with archive.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
             raise OSError('Release checksum mismatch')
-    root = 'Eyes-of-Heaven-Rush'
+    root = 'Rush-Party-Internet'
     with zipfile.ZipFile(archive) as package:
         seen = set()
         total = 0
@@ -2477,7 +2579,7 @@ def install_update(target, wait_pid):
                                                  'releases page.'), NAME, 0x10)
         webbrowser.open(RELEASES_PAGE)
         return 1
-    subprocess.Popen([str(target / 'PS4Port.exe')], cwd=str(target))
+    subprocess.Popen([str(target / 'PS4Port.exe'), '--party'], cwd=str(target))
     return 0
 
 

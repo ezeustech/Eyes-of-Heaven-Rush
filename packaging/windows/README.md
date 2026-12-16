@@ -26,7 +26,7 @@ PyInstaller and Pillow.
 ```bash
 git -c core.autocrlf=false submodule update --init --recursive
 BB_PGO=off bash ./build.sh                 # out/bb-probe.exe, out/bb-gpu-capabilities.exe, out/bb-play.exe
-bash packaging/windows/package.sh          # out/Eyes-of-Heaven-Rush-win64.zip
+bash packaging/windows/package.sh          # out/Rush-Party-Internet.zip
 ```
 
 The FSR-Vulkan submodule must be checked out with LF line endings: build.sh applies `gpu/patches/fsr-vulkan/*.patch`
@@ -41,7 +41,9 @@ preparation scripts with `--script` and direct play with `--play`), the runtime 
 The release uses the stripped executables and required CLANG64 DLLs. Keep the staging directory free of player data.
 Run `python tests/test_rush_launcher.py` and compile `tests/test_rotation.cpp` with C++20 before publishing.
 The manual Windows workflow produces a review artifact. The launcher accepts the exact asset
-`Eyes-of-Heaven-Rush-win64.zip` on a published `vX.Y.Z` release with a GitHub SHA-256 digest.
+`Rush-Party-Internet.zip` on a published `vX.Y.Z-party.N` prerelease with a GitHub SHA-256 digest.
+Bump the Party version in the launcher and the matching tag together. Keep the ZIP name and top-level directory unchanged.
+The Game page downloads the pinned [Orbis CLI](https://github.com/Antti/orbis/releases/tag/v0.6.0) only during local PKG setup. No game package or extracted data is required to compile or distribute Rush.
 
 ## What is different from Linux
 

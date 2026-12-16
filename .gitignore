@@ -27,3 +27,21 @@ patches.json
 launcher/art/
 # The launcher's personal key bindings (written next to the launcher)
 input.ini
+# Local game imports and Party identities
+*.[pP][kK][gG]
+*.[cC][pP][kK]
+*.prx
+*.sprx
+*.sfo
+*.trp
+*.xfbin
+*.pfs
+eboot.bin
+sce_sys/
+sce_module/
+savedata/
+Eyes of Heaven - CUSA04909*/
+.rush-build-*/
+launcher_settings.json
+identity.key
+friends.json

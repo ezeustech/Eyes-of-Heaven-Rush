@@ -262,6 +262,12 @@ def main():
             fail(f'No {file} in {game}: the game dump is incomplete (extract the game again) or the wrong folder '
                  'is chosen for this game.')
         out = out_root / Path(exe).stem.split('-')[0]
+        env.pop('BB_RUSH_ANIME_CACHE',None)
+        if env.get('BB_RUSH_ANIME')=='1':
+            anime = out_root/'rush'/'anime.cache'
+            if not anime.is_file() or anime.stat().st_size!=280193720:
+                run_script('rush_anime.py',game,PORT/'mods',anime)
+            env['BB_RUSH_ANIME_CACHE'] = str(anime.resolve())
         env.pop('BB_RUSH_ENGLISH_CACHE',None)
         if env.get('BB_RUSH_ENGLISH')=='1':
             english = out_root / 'rush' / 'english.cache'

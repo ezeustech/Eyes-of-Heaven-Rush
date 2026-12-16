@@ -45,7 +45,6 @@ typedef struct {
     float vectors[9];
     uint32_t target;
 } OdDecision;
-typedef struct { OdDecision frame[3]; } OdDecisions;
 static inline int od_binary(unsigned off){
     return (off>=0x18 && off<=0x38) ||
         (off>=0x60 && off<=0xe8 && off!=0x6c) || off==0xf0 ||
@@ -67,5 +66,97 @@ static inline int od_replay(uint32_t *raw,const OdDecision *d,unsigned serial){
         if(od_binary(i*4) && raw[i]<=1)raw[i]=(d->flags[i/32]>>(i%32))&1;
     }
     memcpy(raw+0x3c/4,d->vectors,sizeof d->vectors);
+    return 1;
+}
+
+// One host step owns the two consumed controls, two CPU decisions and
+// four health/position samples. The sender commits complete steps only.
+typedef struct {
+    uint16_t buttons;
+    uint8_t lx,ly,rx,ry,l2,r2;
+    int16_t x,y;
+} OdControl;
+typedef struct { uint32_t flags[4]; float vectors[9]; uint32_t target; } OdIntent;
+typedef struct { float hp,x,y,z; uint32_t action; } OdPose;
+typedef struct {
+    uint32_t serial,tick,consumed;
+    uint8_t poses,cpus,pads,reserved;
+    OdControl control[2];
+    OdIntent cpu[2];
+    OdPose actor[4];
+} OdStep;
+typedef struct { OdStep step[3]; } OdStream;
+static inline OdControl od_pack_control(OdSample s){
+    return (OdControl){s.buttons,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,s.x,s.y};
+}
+static inline OdysseyPartner od_unpack_control(OdControl s){
+    return (OdysseyPartner){s.buttons&0xfff6,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,1};
+}
+static inline void od_record_cpu(OdStep *step,unsigned i,const uint32_t *raw,unsigned target){
+    if(i>=2)return;
+    OdDecision d=od_capture(raw,step->serial,step->tick,target);
+    OdIntent *out=&step->cpu[i];
+    memcpy(out->flags,d.flags,sizeof d.flags);
+    memcpy(out->vectors,d.vectors,sizeof d.vectors);
+    out->target=target;
+    step->cpus|=1u<<i;
+}
+static inline int od_apply_cpu(const OdStep *step,unsigned i,unsigned serial,uint32_t *raw){
+    if(i>=2 || !(step->cpus&(1u<<i)))return 0;
+    const OdIntent *in=&step->cpu[i];
+    OdDecision d={.serial=step->serial,.tick=step->tick,.target=in->target};
+    memcpy(d.flags,in->flags,sizeof d.flags);
+    memcpy(d.vectors,in->vectors,sizeof d.vectors);
+    return od_replay(raw,&d,serial);
+}
+static inline int od_step_valid(const OdStep *s,unsigned serial){
+    if(!serial || s->serial!=serial || !s->tick || s->reserved ||
+       s->poses>15 || s->cpus>3 || s->pads>3)return 0;
+    for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){
+        const OdPose *p=&s->actor[i];
+        if(!(p->hp>=0 && p->hp<=1.e9f && fabsf(p->x)<50000 &&
+             fabsf(p->y)<50000 && fabsf(p->z)<50000))return 0;
+    }
+    for(unsigned i=0;i<2;i++)if(s->cpus&(1u<<i)){
+        if(s->cpu[i].target>2)return 0;
+        for(unsigned j=0;j<9;j++)if(!(fabsf(s->cpu[i].vectors[j])<=1.01f))return 0;
+    }
+    return 1;
+}
+static inline void od_push_step(OdStream *history,const OdStep *s){
+    history->step[2]=history->step[1];
+    history->step[1]=history->step[0];
+    history->step[0]=*s;
+}
+// Replay a missing tick from the redundant window. After a long outage
+// resynchronize to the newest step rather than building an input queue.
+static inline const OdStep *od_next_step(const OdStream *history,unsigned serial,unsigned previous){
+    const OdStep *newest=&history->step[0];
+    if(newest->tick<=previous || !od_step_valid(newest,serial))return NULL;
+    if(newest->tick-previous<=3){
+        for(unsigned i=1;i<3;i++){
+            const OdStep *s=&history->step[i];
+            if(s->tick==previous+1 && od_step_valid(s,serial))return s;
+        }
+    }
+    return newest;
+}
+static inline int od_follow_pose(const OdStep *s,unsigned serial,unsigned id,float maximum,
+                                 float *hp,float *pos){
+    if(!serial || s->serial!=serial || !s->tick || id>=4 ||
+       !(s->poses&(1u<<id)) || !pos || !hp)return 0;
+    const OdPose *p=&s->actor[id];
+    if(!(p->hp>=0 && p->hp<=maximum && fabsf(p->x)<50000 &&
+         fabsf(p->y)<50000 && fabsf(p->z)<50000))return 0;
+    *hp=p->hp;
+    // This position is from the identical pre-command phase of the host
+    // step. Never project a velocity through a turn, hit or jump.
+    if(s->tick>10 && p->hp>0){
+        float dx=p->x-pos[0],dy=p->y-pos[1],dz=p->z-pos[2];
+        float d2=dx*dx+dy*dy+dz*dz;
+        if(d2>.25f && d2<16000000.f){
+            pos[0]=p->x;pos[1]=p->y;pos[2]=p->z;
+        }
+    }
     return 1;
 }

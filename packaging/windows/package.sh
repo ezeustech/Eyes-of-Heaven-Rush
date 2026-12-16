@@ -47,7 +47,7 @@ clang++ -std=c++20 -O3 tools/odyssey_palette.cpp -o "$dest/bin/odyssey-palette.e
 ldd "$dest/bin/"*.exe | awk '/\/clang64\/bin\// {print $3}' | sort -u | while read -r dll; do
     cp -u "$dll" "$dest/bin/"
 done
-cp scripts/{prepare,link_modules,link_libc,content_profile,trophies,isa_rewrite,rush_prepare,rush_english}.py "$dest/scripts/"
+cp scripts/{prepare,link_modules,link_libc,content_profile,trophies,isa_rewrite,rush_prepare,rush_anime,rush_english}.py "$dest/scripts/"
 cp scripts/english_phrases.tsv "$dest/scripts/"
 cp tools/{heaven_fast,rush_archive,odyssey_art,odyssey_palette_index,odyssey_skins}.py "$dest/scripts/"
 cp src/rotation.hpp src/rotation_skins.inc "$dest/scripts/"

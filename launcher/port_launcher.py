@@ -50,7 +50,7 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0-party.4.1-local'
+VERSION = '0.1.0-party.4.2-local'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases?per_page=100'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'
@@ -156,7 +156,7 @@ MOUSE_RATIO_MIN, MOUSE_RATIO_MAX = 0.25, 4.0
 RESERVED_KEYS = {'Insert': 'Insert opens the in-game settings menu.',
                  'Alt_L': 'Left Alt frees the mouse cursor while held.'}
 
-APP_DEFAULTS = {'english_patch': RUSH, 'mod_odyssey': RUSH, 'mod_balance': RUSH, 'auto_install': RUSH, 'rush_direct': False, 'rush_skip_tips': True, 'rush_voice': 'random', 'game_volume': '10', 'rush_motion': False, 'rush_response': RUSH, 'rush_camera': RUSH, 'rush_clock': 'native30' if RUSH else '60', 'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
+APP_DEFAULTS = {'mod_anime': False, 'english_patch': RUSH, 'mod_odyssey': RUSH, 'mod_balance': RUSH, 'auto_install': RUSH, 'rush_direct': False, 'rush_skip_tips': True, 'rush_voice': 'random', 'game_volume': '10', 'rush_motion': False, 'rush_response': RUSH, 'rush_camera': RUSH, 'rush_clock': 'native30' if RUSH else '60', 'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
                 'fullscreen': False, 'pause_in_background': False, 'present_mode': 'Mailbox',
                 'show_fps': False,
                 'offline_player_id': True, 'anisotropy': '0',
@@ -499,6 +499,7 @@ def game_environment(s):
     env['BB_PRESENT_MODE'] = s['present_mode']
     env['BB_VBLANK_HZ'] = '60'
     if RUSH:
+        env['BB_RUSH_ANIME'] = '1' if s.get('mod_anime') else '0'
         env['BB_RUSH_ENGLISH'] = '1' if s.get('english_patch', True) else '0'
         if env['BB_RUSH_ENGLISH']=='1':
             env['BB_LANGUAGE']='1'
@@ -1261,6 +1262,8 @@ class Launcher:
                    'Open Free Battle, highlight 1P vs COM and press Square or F to start a run.')
         self.check(f, 'mod_balance', 'Rush Combat',
                    'Applies to all fights. Uses a separate 3 GB archive. Turn off for original combat rules.')
+        self.check(f, 'mod_anime', 'Anime textures',
+                   'Apply the local Anime pack to supported fighters. Each player can choose independently.')
         self.section(f, 'Language')
         self.check(f, 'english_patch', 'English patch',
                    'Use English on the next launch. Translates supported Russian text and Mode Select labels locally. Some artwork may stay in Russian.')

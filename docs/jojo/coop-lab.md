@@ -11,6 +11,10 @@ Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and pick
 5. Both players open **Free Battle** and leave **1P vs COM** highlighted. The host presses **Square** or **F**, then chooses a run and confirms the fight. The guest gets a separate **Player 2** screen in Free Battle. Use the D-pad or L1/R1 to pick a fighter, then confirm. Choose a costume with Left/Right and a color with Up/Down. Confirm **Ready** to lock in for this fight. Repeat for each wave. When both games acknowledge the matchup, preparation starts.
 6. Let both intros play through. Avoid skipping cutscenes or pausing on one PC. After a round, advance the score screen on both PCs. The host chooses rewards. Exit the game and create a fresh party if the two copies get out of step.
 
+## Local 4.2 test
+
+Use the same **4.2-local** launcher on both PCs. It cannot join older builds. Each player can toggle **Anime textures** separately in **Mods & settings**. See the bundled 4.2 notes for local import instructions. The multiplayer stream includes no textures.
+
 ## Friends
 
 Use **Add teammate** while connected, or exchange **Copy friend code** values and enter the other person's code and a nickname under **Add friend**. The list is local to each Windows account. **Host for friend** restricts the new invite to that saved identity. Send the new invite separately. **Remove** deletes only your local entry.

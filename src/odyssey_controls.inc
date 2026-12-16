@@ -19,51 +19,61 @@ static int od_available(uintptr_t base,uintptr_t query,unsigned serial,unsigned 
     return slot<2 && od_key_round[slot]==serial && od_alive[slot] && od_visible(slot) &&
            od_keys[slot]!=UINT32_MAX && ((Check)(base+0x3a5290))(query,od_keys[slot]);
 }
-_Static_assert(OD_AI+2*sizeof(OdDecisions)<=OD_FRAME,"party AI layout");
+_Static_assert(sizeof(OdStream)<=OD_FRAME-OD_STEPS,"party step layout");
+_Static_assert(sizeof(OdHistory)<=OD_FRAME-OD_INPUT,"party input layout");
+static OdStream od_stream;
+static OdStep od_step;
+static OdHistory od_sent;
+static OdSample od_remote;
+static float od_forward[2];
+static unsigned od_round,od_seen,od_wait_misses,od_gaps,od_steps;
+static uint64_t od_last_input;
+static int od_fresh;
+static unsigned od_last_life,od_intro;
+
+int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *pos,unsigned action){
+    if(!serial || id>=4 || !pos || !hp)return 0;
+    if(!id){
+        od_last_life=od_steps;
+        if(od_intro==1)od_intro=2;
+    }
+    if(serial!=od_step.serial)return 0;
+    if(od_role()==1){
+        od_step.actor[id]=(OdPose){*hp,pos[0],pos[1],pos[2],action};
+        od_step.poses|=1u<<id;
+        return 0;
+    }
+    if(!od_fresh)return 0;
+    if(od_partner.trace && (od_step.poses&(1u<<id))){
+        const OdPose *s=&od_step.actor[id];
+        float dx=s->x-pos[0],dy=s->y-pos[1],dz=s->z-pos[2];
+        printf("Pair check %u %u act %x/%x hp %.0f/%.0f error %.2f\n",od_step.tick,id,
+            action,s->action,*hp,s->hp,sqrtf(dx*dx+dy*dy+dz*dz));
+    }
+    return od_follow_pose(&od_step,serial,id,maximum,hp,pos);
+}
+
 static void __attribute__((ms_abi)) od_cpu_commands(uint64_t a,uint64_t b,
         uint64_t base,uint64_t c,uint64_t *regs) {
     (void)a;(void)b;(void)c;
     unsigned serial=rot_pair_sending(),id=od_cpu_id;
     uintptr_t q=od_cpu_query;
     od_cpu_id=0;
-    if(id<2 || id>3 || !q || !serial || !rot_pair_live())return;
-    static OdDecisions sent[2];
-    static unsigned used[2],round[2],inactive[2];
-    unsigned i=id-2,offset=OD_AI+i*sizeof(OdDecisions);
-    unsigned *raw=(unsigned*)regs[0],target=0,tick=0;
+    if(id<2 || id>3 || !q || !serial || od_step.serial!=serial)return;
+    unsigned i=id-2,tick=od_step.tick;
+    unsigned *raw=(unsigned*)regs[0],target=0;
     unsigned *lock=(unsigned*)(q+0xa0),*active=(unsigned*)(q+0xac);
     if(od_role()==1){
-        OdDecision *s=sent[i].frame;
-        tick=s->serial==serial?s->tick+1:1;
-        // Start in separate lanes. Periodically trade pressure so that
-        // a lone boss engages both players. Never redirect to a KO or
-        // an invisible player, or force a lock during a native unlock.
         if(*active && (*lock==od_keys[0] || *lock==od_keys[1])){
             unsigned preferred=i^((tick/270)&1);
             if(od_available(base,q,serial,preferred))*lock=od_keys[preferred];
             else if(od_available(base,q,serial,preferred^1))*lock=od_keys[preferred^1];
             target=(*lock==od_keys[1])?2:1;
         }
-        s[2]=s[1];s[1]=s[0];s[0]=od_capture(raw,serial,tick,target);
-        od_publish(offset,&sent[i],sizeof sent[i]);
+        od_record_cpu(&od_step,i,raw,target);
     }else{
-        OdDecisions h;
-        if(!od_receive(offset,&h,sizeof h))return;
-        if(round[i]!=serial){round[i]=serial;used[i]=inactive[i]=0;}
-        const OdDecision *d=h.frame;
-        if(d->serial!=serial || d->tick<used[i])return;
-        if(d->tick==used[i]){
-            if(++inactive[i]>4)return;
-        }else{
-            inactive[i]=0;
-            if(used[i] && d->tick-used[i]<=3){
-                for(int j=2;j>0;j--)if(h.frame[j].serial==serial && h.frame[j].tick==used[i]+1){
-                    d=&h.frame[j];break;
-                }
-            }
-        }
-        if(!od_replay(raw,d,serial))return;
-        tick=used[i]=d->tick;target=d->target;
+        if(!od_fresh || !od_apply_cpu(&od_step,i,serial,raw))return;
+        target=od_step.cpu[i].target;
         if(target && od_available(base,q,serial,target-1)){
             *lock=od_keys[target-1];*active=1;
         }else if(!target && (*lock==od_keys[0] || *lock==od_keys[1]))*active=0;
@@ -74,16 +84,6 @@ static void __attribute__((ms_abi)) od_cpu_commands(uint64_t a,uint64_t b,
                d.flags[0],d.flags[1],d.flags[2],d.flags[3],d.vectors[0],d.vectors[1]);
     }
 }
-_Static_assert(sizeof(OdHistory)<=OD_AI-OD_INPUT,"party input layout");
-static OdHistory od_sent;
-static OdSample od_remote;
-static float od_forward[2];
-static unsigned od_round;
-static uint64_t od_last_input;
-unsigned od_input_tick(void){
-    return od_role()==1?od_remote.tick:od_sent.frame[0].tick;
-}
-
 // Let the native camera solver calculate the actual view basis. Substitute
 // the sender's horizontal basis only for the remote movement calculation.
 static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
@@ -99,15 +99,24 @@ static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
     float *v=(float*)out;
     if(id==(unsigned)od_role()-1){
         od_forward[0]=v[0];od_forward[1]=v[1];
-    }else if(od_remote.serial==od_round){
-        float x=od_remote.x/32766.f,y=od_remote.y/32766.f;
+    }
+    if(od_step.serial!=od_round || !(od_step.pads&(1u<<id)))return;
+    OdControl *pad=&od_step.control[id];
+    if(od_role()==1 && id==0){
+        OdSample s=od_sample(od_round,od_step.tick,(OdysseyPartner){0},v[0],v[1]);
+        pad->x=s.x;pad->y=s.y;
+    }else{
+        float x=pad->x/32766.f,y=pad->y/32766.f;
         float len=sqrtf(v[0]*v[0]+v[1]*v[1]);
         if(x*x+y*y>.99f && x*x+y*y<1.01f && len>.01f && len<2){
             v[0]=x*len;v[1]=y*len;
+        }else if(od_role()==1){
+            // Save the actual fallback basis used by the host for the first step.
+            OdSample s=od_sample(od_round,od_step.tick,(OdysseyPartner){0},v[0],v[1]);
+            pad->x=s.x;pad->y=s.y;
         }
     }
 }
-
 static void od_send_controls(unsigned serial) {
     OdysseyPartner pad;
     runtime_odyssey_local(&pad);
@@ -129,6 +138,115 @@ static OdysseyPartner od_read_controls(unsigned serial){
         if(now-od_last_input>220)p=(OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128,.connected=1};
     }
     return p;
+}
+
+// Called once per native fighter pass on the battle thread, before P1.
+// The shared-memory reader never holds a game or pad lock while waiting.
+typedef struct { uint32_t serial,tick; } OdProgress;
+static void od_pace_host(unsigned serial,unsigned tick){
+    // Keep the oldest unacknowledged command in the three-frame window
+    // when the guest stalls for shader compilation or stage loading.
+    static unsigned previous=0,round=0;
+    static int timedOut=0;
+    if(round!=serial || tick==1){round=serial;previous=0;timedOut=0;}
+    if(tick<=3 || tick-previous<=3)return;
+    uint64_t started=GetTickCount64();
+    while(rot_pair_live()){
+        OdProgress ack;
+        if(od_receive(OD_PROGRESS,&ack,sizeof ack) && ack.serial==serial &&
+           ack.tick>previous && ack.tick<tick){
+            previous=ack.tick;timedOut=0;
+        }
+        if(tick-previous<=3 || timedOut)return;
+        if(GetTickCount64()-started>12000){
+            timedOut=1;
+            puts("Odyssey: guest stalled, releasing frame pacing");
+            return;
+        }
+        Sleep(1);
+    }
+}
+static void od_begin_step(unsigned serial){
+    od_fresh=0;
+    // Native character intros run for a random number of controller
+    // passes. Life updates stop for the cinematic. Resume on the first
+    // common gameplay frame, without counting the cinematic as combat.
+    if(!od_intro && od_last_life && od_steps>od_last_life+8 && od_steps<700){
+        od_intro=1;
+        od_step=(OdStep){0};
+        if(od_partner.trace)printf("Pair intro after %u\n",od_steps);
+    }
+    if(od_intro==1)return;
+    if(od_intro==2){
+        od_stream=(OdStream){0};
+        OdProgress empty={0};
+        od_publish(OD_PROGRESS,&empty,sizeof empty);
+        if(od_role()==1)od_publish(OD_STEPS,&od_stream,sizeof od_stream);
+        od_publish(OD_RESUME,&serial,sizeof serial);
+        uint64_t started=GetTickCount64();
+        unsigned other=0;
+        while(rot_pair_live() && GetTickCount64()-started<15000){
+            if(od_receive(OD_RESUME,&other,sizeof other) && other==serial)break;
+            Sleep(2);
+        }
+        od_intro=3;
+        od_last_life=od_steps=od_seen=od_gaps=od_wait_misses=0;
+        od_sent=(OdHistory){0};od_remote=(OdSample){0};
+        printf("Odyssey: intro rendezvous %u, %s after %llu ms\n",serial,other==serial?"ready":"timeout",
+               (unsigned long long)(GetTickCount64()-started));
+    }
+    if(od_role()==1){
+        if(od_step.serial==serial){
+            od_pace_host(serial,od_step.tick);
+            od_push_step(&od_stream,&od_step);
+            od_publish(OD_STEPS,&od_stream,sizeof od_stream);
+        }else{
+            // Only the first pass waits for a slower peer to finish loading.
+            uint64_t end=GetTickCount64()+3000;
+            while(!rot_pair_live() && GetTickCount64()<end)Sleep(2);
+        }
+        ++od_steps;
+        od_step=(OdStep){.serial=serial,.tick=od_steps};
+        OdysseyPartner p;
+        runtime_odyssey_local(&p);
+        od_step.control[0]=od_pack_control(od_sample(serial,od_steps,p,od_forward[0],od_forward[1]));
+        od_step.pads=1;
+        return;
+    }
+    od_send_controls(serial);
+    // A small bounded wait prevents the guest running one command twice
+    // at packet boundaries. Stop blocking if the sender goes quiet.
+    unsigned budget=!od_steps?3200:od_wait_misses>=2?0:72;
+    ++od_steps;
+    uint64_t end=GetTickCount64()+budget;
+    for(;;){
+        OdStream packets;
+        if(od_receive(OD_STEPS,&packets,sizeof packets)){
+            const OdStep *s=od_next_step(&packets,serial,od_seen);
+            if(s){
+                od_gaps+=s->tick-od_seen-1;
+                od_seen=s->tick;
+                OdProgress ack={serial,od_seen};
+                od_publish(OD_PROGRESS,&ack,sizeof ack);
+                od_step=*s;od_fresh=1;od_wait_misses=0;
+                break;
+            }
+        }
+        if(GetTickCount64()>=end){
+            od_wait_misses++;
+            od_step=(OdStep){0};
+            break;
+        }
+        Sleep(1);
+    }
+    if(od_partner.trace && (od_steps%120==1 || od_wait_misses==1))
+        printf("Pair clock %u host %u gaps %u waits %u\n",od_steps,od_seen,od_gaps,od_wait_misses);
+}
+
+static OdysseyPartner od_guest_control(unsigned id){
+    return od_fresh && id<2 && (od_step.pads&(1u<<id))?
+           od_unpack_control(od_step.control[id]):
+           (OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128,.connected=1};
 }
 
 static uintptr_t od_primary_reader;
@@ -190,18 +308,31 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
     unsigned id=*(unsigned*)(owner+0x104);
     unsigned serial=rot_pair_sending();
     if(od_round!=serial){
+        od_stream=(OdStream){0};od_step=(OdStep){0};od_sent=(OdHistory){0};
+        od_last_life=od_intro=0;
+        od_seen=od_wait_misses=od_gaps=od_steps=od_fresh=0;
         od_round=serial;od_forward[0]=od_forward[1]=0;
         od_remote=(OdSample){0};od_primary=(OdysseyFighterInput){0};od_primary_reader=0;
         od_partner.input=(OdysseyFighterInput){0};
     }
-    if(serial && id==(unsigned)od_role()-1)od_send_controls(serial);
-    if (id>1 || (!id && od_role()!=2)) return;
+    if(serial && !id)od_begin_step(serial);
+    if (id>1 || (!id && od_role()!=2 && !serial)) return;
     uintptr_t ctrl=*(uintptr_t*)(owner+0xe8);
     if (!ctrl) return;
     int type=*(int*)(ctrl+0x20);
     OdysseyPartner p;
     int slot=runtime_odyssey_partner(&p);
-    if(slot==1 && serial && id!=(unsigned)od_role()-1)p=od_read_controls(serial);
+    if(slot==1 && serial){
+        if(od_role()==2 || od_intro==1 || od_intro==2)p=od_guest_control(id);
+        else if(!id)p=od_unpack_control(od_step.control[0]);
+        else if(id==1){
+            p=od_read_controls(serial);
+            od_step.control[1]=od_pack_control(od_sample(serial,od_step.tick,p,
+                 od_remote.x/32766.f,od_remote.y/32766.f));
+            od_step.pads|=2;
+            od_step.consumed=od_remote.tick;
+        }
+    }
     if (!id) {
         od_primary_reader=0;
         if (slot==1 && type==1) {
@@ -235,7 +366,6 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
         od_partner.reader=ctrl+0x30;
         puts("Odyssey: player two controls ally 1");
     }
-    if (od_role()==2) runtime_odyssey_local(&p);
     odyssey_frame(&od_partner.input,p);
     ++od_partner.ticks;
     if (od_partner.trace && (od_partner.ticks%15==1 || od_partner.input.pressed)) {

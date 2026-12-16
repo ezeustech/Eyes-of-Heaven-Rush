@@ -3,19 +3,6 @@
 #include <set>
 using namespace Rotation;
 int main(){
-    PairTrack track;
-    float xyz[3]={10,10,0};
-    PairActor sample{3,100,0,10,0,11,5,0,3,10};
-    assert(!track.follow(sample,4,100,xyz,12));
-    assert(track.follow(sample,3,100,xyz,12) && xyz[0]==10);
-    sample.x=500;sample.tick++;
-    assert(track.follow(sample,3,100,xyz,12) && xyz[0]>10 && xyz[0]<500);
-    float corrected=xyz[0];
-    assert(track.follow(sample,3,100,xyz,13) && xyz[0]==corrected);
-    sample.tick--;
-    assert(!track.follow(sample,3,100,xyz,14));
-    sample.tick+=2;sample.vx=NAN;
-    assert(!track.follow(sample,3,100,xyz,14));
     duo=true;
     std::set<int> chapters,heroes;
     int count=0;

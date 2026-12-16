@@ -1,6 +1,6 @@
 #include "odyssey_link.h"
 // The launcher owns the socket. Only fixed-size, game-specific snapshots
-// cross the process boundary. The runtime never waits on the network.
+// cross the process boundary. The launcher handles all network I/O.
 static unsigned char *od_map;
 static int od_network_role;
 static SRWLOCK od_tx_lock=SRWLOCK_INIT;

@@ -408,24 +408,9 @@ extern "C" float rot_tick(unsigned id,float hp,unsigned hz,unsigned action,float
     float value=battle.tick(r,id,hp,hz);
     if(id>=4 || !pos || !pairBattle.load() || !(battle.mask&(1<<id)))return value;
     auto& life=battle.life[id];
-    const unsigned offset=OD_ACTORS+sizeof(PairActor)*id;
-    static PairTrack tracks[4];
-    auto& track=tracks[id];
-    auto& last=track.last;
-    unsigned input=id==1?od_input_tick():0;
-    if(od_role()==1){
-        bool same=last.serial==pairSerial;
-        float dx=same?pos[0]-last.x:0,dy=same?pos[1]-last.y:0;
-        if(dx*dx+dy*dy>10000)dx=dy=0;
-        PairActor snap{pairSerial,value,pos[0],pos[1],pos[2],same?last.tick+1:1,dx,dy,action,input};
-        last=snap;
-        od_publish(offset,&snap,sizeof snap);
-    }else if(od_role()==2 && rot_pair_live()){
-        PairActor host{};
-        if(od_receive(offset,&host,sizeof host) && track.follow(host,pairSerial,life.max,pos,input)){
-            life.hp=value=host.hp;
-            life.x=pos[0];life.y=pos[1];
-        }
+    if(od_actor_frame(pairSerial,id,life.max,&value,pos,action)){
+        life.hp=value;
+        life.x=pos[0];life.y=pos[1];
     }
     return value;
 }

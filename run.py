@@ -262,6 +262,11 @@ def main():
             fail(f'No {file} in {game}: the game dump is incomplete (extract the game again) or the wrong folder '
                  'is chosen for this game.')
         out = out_root / Path(exe).stem.split('-')[0]
+        env.pop('BB_RUSH_ENGLISH_CACHE',None)
+        if env.get('BB_RUSH_ENGLISH')=='1':
+            english = out_root / 'rush' / 'english.cache'
+            run_script('rush_english.py',game,english)
+            env['BB_RUSH_ENGLISH_CACHE'] = str(english.resolve())
         if env.get('BB_RUSH_BALANCE') is not None:
             archive = out_root / 'rush' / 'data0.cpk'
             legacy = (game / 'Rush-fast-backup/restore.json').is_file()

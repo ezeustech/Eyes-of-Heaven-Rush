@@ -3558,6 +3558,8 @@ int main(int argc, char **argv) {
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0 ? app0 : ".");
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
         sfo_value(sfo,"TITLE_ID",serial,sizeof(serial),NULL);
+        if (getenv("BB_RUSH_ENGLISH_CACHE") && !strcmp(serial,"CUSA04909"))
+            snprintf(title,sizeof title,"JoJo's Bizarre Adventure: Eyes of Heaven");
         sfo_value(sfo,"ATTRIBUTE",NULL,0,&attributes);
         uint64_t sdk=0;
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */

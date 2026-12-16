@@ -50,7 +50,7 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0-party.3'
+VERSION = '0.1.0-party.4'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases?per_page=100'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'
@@ -156,7 +156,7 @@ MOUSE_RATIO_MIN, MOUSE_RATIO_MAX = 0.25, 4.0
 RESERVED_KEYS = {'Insert': 'Insert opens the in-game settings menu.',
                  'Alt_L': 'Left Alt frees the mouse cursor while held.'}
 
-APP_DEFAULTS = {'mod_odyssey': RUSH, 'mod_balance': RUSH, 'auto_install': RUSH, 'rush_direct': False, 'rush_skip_tips': True, 'rush_voice': 'random', 'game_volume': '10', 'rush_motion': False, 'rush_response': RUSH, 'rush_camera': RUSH, 'rush_clock': 'native30' if RUSH else '60', 'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
+APP_DEFAULTS = {'english_patch': RUSH, 'mod_odyssey': RUSH, 'mod_balance': RUSH, 'auto_install': RUSH, 'rush_direct': False, 'rush_skip_tips': True, 'rush_voice': 'random', 'game_volume': '10', 'rush_motion': False, 'rush_response': RUSH, 'rush_camera': RUSH, 'rush_clock': 'native30' if RUSH else '60', 'game_dir': '', 'user_dir': '', 'portable': False, 'language': '1', 'ui_language': '', 'player_name': '',
                 'fullscreen': False, 'pause_in_background': False, 'present_mode': 'Mailbox',
                 'show_fps': False,
                 'offline_player_id': True, 'anisotropy': '0',
@@ -499,6 +499,9 @@ def game_environment(s):
     env['BB_PRESENT_MODE'] = s['present_mode']
     env['BB_VBLANK_HZ'] = '60'
     if RUSH:
+        env['BB_RUSH_ENGLISH'] = '1' if s.get('english_patch', True) else '0'
+        if env['BB_RUSH_ENGLISH']=='1':
+            env['BB_LANGUAGE']='1'
         env['BB_RUSH_BOOT_RETRY'] = '1'
         env['BB_RUSH_DIRECT'] = '1' if s.get('rush_direct') else '0'
         env['BB_RUSH_SKIP_TIPS'] = '1' if s.get('rush_skip_tips', True) or s.get('rush_direct') else '0'
@@ -1072,9 +1075,13 @@ class Launcher:
         self.hero.bind('<Configure>', lambda _e: self.draw_hero())
         shell = tk.Frame(page, bg=SURFACE)
         shell.pack(fill='both', expand=True, padx=self.px(34), pady=self.px(18))
-        tk.Label(shell, text="JOJO'S BIZARRE ADVENTURE", fg=HIGHLIGHT, bg=SURFACE,
+        heading = tk.Frame(shell,bg=SURFACE)
+        heading.pack(fill='x')
+        if UPDATES:
+            self.pill(heading,'Check for updates',self.manual_update,background=SURFACE,padding=(14,7)).pack(side='right')
+        tk.Label(heading, text="JOJO'S BIZARRE ADVENTURE", fg=HIGHLIGHT, bg=SURFACE,
                  font=self.font_brand_sm).pack(anchor='w')
-        tk.Label(shell, text='EYES OF HEAVEN   /   RUSH' if RUSH else 'EYES OF HEAVEN', fg=TEXT, bg=SURFACE,
+        tk.Label(heading, text='EYES OF HEAVEN   /   RUSH' if RUSH else 'EYES OF HEAVEN', fg=TEXT, bg=SURFACE,
                  font=self.font_hero).pack(anchor='w')
         self.ready = tk.Label(shell, bg=SURFACE, fg=MUTED, font=self.font_ui_sm)
         self.ready.pack(anchor='w', pady=(0, self.px(20)))
@@ -1254,6 +1261,9 @@ class Launcher:
                    'Open Free Battle, highlight 1P vs COM and press Square or F to start a run.')
         self.check(f, 'mod_balance', 'Rush Combat',
                    'Applies to all fights. Uses a separate 3 GB archive. Turn off for original combat rules.')
+        self.section(f, 'Language')
+        self.check(f, 'english_patch', 'English patch',
+                   'Use English on the next launch. Translates supported Russian text and Mode Select labels locally. Some artwork may stay in Russian.')
         self.section(f, 'Startup')
         self.check(f, 'rush_direct', 'Go straight to Mode Select',
                    'Advance startup notices and wait for the title voice. Press Confirm if startup pauses.')
@@ -1741,6 +1751,8 @@ class Launcher:
         """The banner, the ready line and the status for the current choices."""
         s = self.current()
         self.info = info = game_info(game_folder(s))
+        if info and RUSH and s.get('english_patch') and info['id']=='CUSA04909':
+            info['title']="JoJo's Bizarre Adventure: Eyes of Heaven"
         if not info:
             ready = 'Open Game to import a PKG or select an extracted folder.' if RUSH else _('Choose the game folder (the one with eboot.bin) on the Game page.')
         else:
@@ -2197,6 +2209,10 @@ class Launcher:
             self.show_notes(current)
 
     # ---- updates -------------------------------------------------------------------------------
+    def manual_update(self):
+        if not self.updating:
+            threading.Thread(target=self.check_update,args=(True,),daemon=True).start()
+
     def check_update(self, manual=False):
         """Helper thread: asks GitHub for the newest release and offers it when it is newer."""
         try:

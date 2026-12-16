@@ -121,6 +121,7 @@ void runtime_file_unmount(const char *guest) {
 }
 /* The CUSA04909 1.00 region archive is hard linked to other installs.
  * Overlay just the English stage intro BC3 payload when present. */
+#include "rush_english.h"
 static unsigned char *rush_chapters;
 enum { RUSH_CHAPTER_SIZE=1024*1024 };
 static void load_rush_chapters(const char *app0) {
@@ -136,8 +137,10 @@ static void load_rush_chapters(const char *app0) {
 }
 #include "rotation_bridge.h"
 static void overlay_chapters(int fd, int h, void *buffer, int64_t offset, ssize_t n) {
-    if (!rush_chapters || n<=0 || fd<3 || fd>=MAX_FILES || !files[fd].chapters) return;
+    if (n<=0 || fd<3 || fd>=MAX_FILES || !files[fd].chapters) return;
     if (offset<0) offset=host_lseek(h,0,SEEK_CUR)-n;
+    overlay_english(files[fd].chapters,buffer,offset,n);
+    if (!rush_chapters || files[fd].chapters!=1) return;
     const int64_t start=2358167300LL, end=start+RUSH_CHAPTER_SIZE;
     if (offset<0 || offset>=end || offset+n<=start) return;
     int64_t first=offset>start ? offset : start, last=offset+n<end ? offset+n : end;
@@ -150,6 +153,7 @@ void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
     snprintf(user_root,sizeof(user_root),"%s",user);
     load_rush_chapters(app0);
+    load_english(getenv("BB_RUSH_ENGLISH_CACHE"));
     runtime_file_mount("/app0",app0);
     runtime_file_mount("/hostapp",app0);
     const char *writable[]={"temp0","download0","data"};
@@ -540,7 +544,10 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     }
     files[fd]=(File){.used=1,.host=host,.dir=dir,.commit=commit,.temp=temp};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
-    files[fd].chapters=rush_chapters && s.st_size==2839002912LL && strstr(guest,"dataRegion0.cpk");
+    if (rush_chapters || english_count) {
+        if (s.st_size==2839002912LL && strstr(guest,"dataRegion0.cpk")) files[fd].chapters=1;
+        if (s.st_size==1341546560LL && strstr(guest,"dataRegion1.cpk")) files[fd].chapters=2;
+    }
     ++opens;
     pthread_mutex_unlock(&lock);
     if (audio_trace() && strstr(guest,"sound")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);

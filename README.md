@@ -21,6 +21,11 @@
 > [!IMPORTANT]
 > Bring your own decrypted PS4 **EU CUSA04909, version 1.00** game folder. This project contains no game, keys, music or character art. The PS3 version is incompatible.
 
+> [!TIP]
+> **Playing with a friend?** [Download Party Preview for Windows x64](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip) · [Setup and known issues](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.3)
+>
+> Each player opens **PS4Port.exe → Game → Import PKG** and supplies their own supported EU 1.00 dump. Enable both mods, then join through **Party & friends**. The preview updates automatically on its own channel. Internet combat sync is experimental.
+
 ## Quick start
 
 1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest/download/Eyes-of-Heaven-Rush-win64.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Leave at least 4 GB free for mod data.
@@ -64,7 +69,7 @@ Use **L2 + R2** for a defensive Flash Burst. It recharges over 30 seconds of act
 | 30 FPS | Default and recommended |
 | 60 and 120 FPS caps | **In development.** Speed, effects, audio and physics can drift. [Timing notes](docs/jojo/native-120-findings.md) |
 | Recolor previews | Approximate, sampled from the installed costume textures |
-| Multiplayer | Offline single-player only. No online services or co-op in this build. |
+| Multiplayer | Stable is single-player. The separate Party preview supports two PCs. |
 
 ## Troubleshooting
 

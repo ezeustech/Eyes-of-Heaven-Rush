@@ -32,6 +32,34 @@ class InternetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             net.unpack(box,bytes(FRAME+50),False,0)
 
+    def test_small_route_and_reordering(self):
+        box = SecretBox(bytes(32))
+        data = os.urandom(FRAME-1)+b'X'
+        pending = {}
+        def packets(i,limit):
+            return list(net.datagrams(box,i,1,data,limit))
+        def read(packet,last=0):
+            return net.unpack(box,packet,False,last,pending)
+        full, = packets(1,1201)
+        self.assertEqual(read(full),(1,1,data))
+        a,b = packets(2,1200)
+        self.assertLessEqual(max(len(a),len(b)),1200)
+        self.assertIsNone(read(b))
+        self.assertIsNone(read(b))
+        self.assertEqual(read(a),(2,1,data))
+        self.assertIsNone(read(b,2))
+        for i in range(3,50):
+            self.assertIsNone(read(packets(i,1000)[i%2]))
+            self.assertLessEqual(len(pending),8)
+        self.assertEqual(read(packets(50,1201)[0]),(50,1,data))
+        self.assertFalse(pending)
+        with self.assertRaises(ValueError):
+            packets(1,500)
+        with self.assertRaises(ValueError):
+            read(box.encrypt(net.HEADER.pack(51,5)+b'bad'))
+        with self.assertRaises(CryptoError):
+            read(a[:-1]+bytes([a[-1]^1]))
+
     def test_invalid_codes(self):
         for bad in ('R2-a','R2-'+encode(bytes(52)),'R2-https://example.org','F-friend'):
             with self.assertRaises(ValueError):

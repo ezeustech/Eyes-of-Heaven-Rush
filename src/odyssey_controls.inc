@@ -594,6 +594,13 @@ static OdysseyPartner od_guest_control(unsigned id){
            (OdysseyPartner){.lx=128,.ly=128,.rx=128,.ry=128,.connected=1};
 }
 
+static void od_trace_reader(unsigned id,const OdysseyFighterInput *f){
+    if(!od_partner.trace || !od_authority() || od_step.serial!=od_round)return;
+    printf("Pair input %u %u %x %x %x %d %d %d %d %d %d %d %d\n",
+           od_step.tick,id,f->held,f->pressed,f->released,
+           f->sticks[0],f->sticks[1],f->sticks[2],f->sticks[3],
+           f->sticks[4],f->sticks[5],f->sticks[6],f->sticks[7]);
+}
 static uintptr_t od_primary_reader;
 static OdysseyFighterInput od_primary;
 static void odyssey_reset_seat(void) {
@@ -608,11 +615,13 @@ static void __attribute__((ms_abi)) odyssey_read_pad(uint64_t a,uint64_t b,
         uint64_t base,uint64_t c,uint64_t *regs) {
     (void)a; (void)b; (void)c; (void)base;
     if (od_primary_reader && regs[0]==od_primary_reader) {
+        od_trace_reader(0,&od_primary);
         regs[7]=(uintptr_t)&od_primary;
         return;
     }
     if (!od_partner.reader) return;
     if (regs[0]==od_partner.reader) {
+        od_trace_reader(1,&od_partner.input);
         regs[7]=(uintptr_t)&od_partner.input;
         ++od_partner.samples;
     } else if (od_partner.trace && regs[7]) {

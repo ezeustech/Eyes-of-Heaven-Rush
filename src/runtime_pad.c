@@ -2038,6 +2038,13 @@ static void sample(PadData *d) {
     }
     if (od_role()) {
         od_local=(OdysseyPartner){d->buttons,d->left_x,d->left_y,d->right_x,d->right_y,d->l2,d->r2,1};
+        // Fighter readers get shoulder commands from the shared step. Never
+        // also expose a local skill modifier to the native port-zero reader.
+        // Keep pause, menu navigation and the independent camera available.
+        if (rot_pair_sending()) {
+            d->buttons&=~(BTN_L1|BTN_R1|BTN_L2|BTN_R2);
+            d->l2=d->r2=0;
+        }
     }
     static int options_held;
     const int options=(d->buttons&BTN_OPTIONS)!=0;

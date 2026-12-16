@@ -71,16 +71,52 @@ async def authorize(p,conn,secret):
     return boxes,peer
 
 
-def unpack(box,packet,host,last):
+# A full encrypted step needs 1201 bytes. A new or relayed route may
+# advertise less. Authenticate each half and never mix different snapshots.
+HALF = FRAME // 2
+OVERHEAD = HEADER.size + 40
+
+
+def datagrams(box,seq,flags,data,limit):
+    compact = data.rstrip(b'\0')
+    if len(compact) + OVERHEAD <= limit:
+        yield bytes(box.encrypt(HEADER.pack(seq,flags) + compact))
+        return
+    if limit < HALF + OVERHEAD:
+        raise ValueError('Party route cannot carry a half frame.')
+    for i in range(2):
+        yield bytes(box.encrypt(HEADER.pack(seq,flags | (4 << i)) + data[i*HALF:(i+1)*HALF]))
+
+
+def unpack(box,packet,host,last,pending=None):
     if not HEADER.size+40<=len(packet)<=HEADER.size+FRAME+40:
         raise ValueError('Invalid packet size.')
     raw = box.decrypt(packet)
     count,flags = HEADER.unpack_from(raw)
-    if flags>3 or (host and flags&2):
+    part = flags & ~3
+    flags &= 3
+    if part not in (0,4,8) or (host and flags&2):
         raise ValueError('Invalid party flags.')
     if count<=last:
         return None
-    return count,flags,raw[HEADER.size:].ljust(FRAME,b'\0')
+    data = raw[HEADER.size:]
+    if part:
+        if pending is None or len(data) != HALF:
+            raise ValueError('Invalid party fragment.')
+        if count not in pending and len(pending) >= 8:
+            del pending[min(pending)]
+        saved, halves = pending.setdefault(count,(flags,{}))
+        if flags != saved or (part in halves and halves[part] != data):
+            raise ValueError('Conflicting party fragments.')
+        halves[part] = data
+        if len(halves) < 2:
+            return None
+        data = halves[4] + halves[8]
+    if pending:
+        for old in tuple(pending):
+            if old <= count:
+                del pending[old]
+    return count,flags,data.ljust(FRAME,b'\0')
 
 
 async def exchange(p,conn,boxes,peer):
@@ -92,9 +128,10 @@ async def exchange(p,conn,boxes,peer):
     outgoing,incoming = boxes
     async def receive():
         last = 0
+        pending = {}
         while not p.stop.is_set():
             packet = await asyncio.wait_for(conn.read_datagram(),8)
-            decoded = unpack(incoming,packet,p.host,last)
+            decoded = unpack(incoming,packet,p.host,last,pending)
             if decoded:
                 last,flags,data = decoded
                 p.consume(last,flags,data)
@@ -116,8 +153,9 @@ async def exchange(p,conn,boxes,peer):
                 update = now+1
             seq += 1
             flags,data = p.snapshot()
-            raw = HEADER.pack(seq,flags)+data.rstrip(b'\0')
-            conn.send_datagram(bytes(outgoing.encrypt(raw)))
+            limit = conn.max_datagram_size() or 0
+            for packet in datagrams(outgoing,seq,flags,data,limit):
+                conn.send_datagram(packet)
             tick = max(now,tick)+(1/60 if p.started else .08)
             await asyncio.sleep(max(0,tick-time.monotonic()))
     finally:

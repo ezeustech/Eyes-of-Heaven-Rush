@@ -5,6 +5,8 @@ from audit_odyssey_trace import audit_run, compare
 
 class TraceTests(unittest.TestCase):
     sample = """1, ready after 12 ms
+Pair input 1 0 1400 1400 0 0 0 0 0 0 0 0 0
+Pair input 1 1 0 0 0 0 0 0 0 0 0 0 0
 Pair clock 1 host 1 gaps 0 waits 0
 Decision 2 1 target 1 flags 0 0 0 0 xy 0.000 0.000
 Pair check 1 1 act 42/42 hp 300/300 error 0.00
@@ -20,6 +22,13 @@ Odyssey: score 600, run 600
         self.assertFalse(compare(self.sample, self.sample)["complete"])
         self.assertFalse(compare(self.host.replace("host 1 1 1 1", "host 2 1 1 1"),
                                  self.guest.replace("applied 1 ", "applied 2 "))["matched_at_logged_precision"])
+
+    def test_controller_edges_and_missing_reads(self):
+        for a, b in [("1400 1400", "1400 0"), ("input 1 0", "input 1 1"),
+                     ("input 1 1", "input 2 1"), ("Pair input", "Lost")]:
+            self.assertFalse(compare(self.host, self.guest.replace(a, b))["matched_at_logged_precision"])
+        self.assertFalse(compare(*(s.replace("Pair input", "Lost") for s in (self.host, self.guest)))
+                         ["matched_at_logged_precision"])
 
     def test_correction_is_not_a_clean_run(self):
         for a, b in [("contact", "late"), ("contact", "early"),

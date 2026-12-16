@@ -94,6 +94,12 @@ def compare(host, guest):
         return {(i, t): data for i, t, data in
                 re.findall(r"Decision (\d) (\d+) (.*)", text) if int(t) <= last}
 
+    def readers(text):
+        return [(int(t), int(slot), data) for t, slot, data in
+                re.findall(r"Pair input (\d+) ([01]) ([0-9a-f ]+)", text) if int(t) <= last]
+
+    inputs = [readers(text) for text in (h, g)]
+    expected = [(t, i) for t in range(1, last + 1) for i in (0, 1)]
     a, b = decisions(h), decisions(g)
     shared = a.keys() & b.keys()
     authority = authority_detail(h, g)
@@ -124,6 +130,8 @@ def compare(host, guest):
         "duplicate_samples": len(checks) - len({(row[0], row[1]) for row in checks}),
         "host_damage_errors": sum(authority[k] for k in
                                   ("missing", "unexpected", "different", "duplicates", "warnings")),
+        "input_sequence_errors": sum([(t, slot) for t, slot, _ in rows] != expected for rows in inputs),
+        "input_disagreements": sum(x != y for x, y in zip(*inputs)),
         "actions": sum(z[2] != z[3] for z in checks),
         "rounded_hp": sum(z[4] != z[5] for z in checks),
         "position_at_logged_precision": sum(float(z[6]) != 0 for z in checks),
@@ -148,6 +156,7 @@ def compare(host, guest):
                 powers=powers, different_draw_counts=len(divergent),
                 first_different_draw_count=divergent[0] if divergent else None,
                 authority=authority, combat=combat_detail(checks), angle_repairs=g.count("Pair heading "),
+                input_samples=[len(x) for x in inputs],
                 last_sample_tick=last, cpu_samples=len(shared), bar_repairs=g.count("Pair bars"),
                 cooldowns_match=cooldowns[0] == cooldowns[1], differences=errors,
                 complete=complete, matched_at_logged_precision=matched)

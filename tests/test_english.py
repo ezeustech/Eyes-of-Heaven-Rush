@@ -42,7 +42,7 @@ class EnglishTests(unittest.TestCase):
             end[region]=start+size
             cursor+=12+size
             count+=1
-        self.assertEqual(count,272)
+        self.assertEqual(count,273)
         self.assertEqual(cursor,len(data))
 
     def test_tokens(self):

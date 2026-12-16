@@ -200,12 +200,12 @@ def generate(game):
 # Optional, local-only import from the earlier EU English conversion. Both the
 # overlay and the affected bytes of the selected dump must match the reference.
 # Never apply offsets to a different region, a clean copy or another text mod.
-UI_DIGEST = '66b766d05628bd07f7326eb3ece6ad3dec0cecfcf4634f16ef15efe781095e8b'
-SOURCE_DIGEST = '7be4b27692078073fbe89b7ee1e8b146a71ea89604cf6aaad89f9e4814ff4d1f'
+UI_DIGEST = '10563361dbd9d05f2cc45e1fc1dfaab664ade387b88d62441edce23baab856c7'
+SOURCE_DIGEST = '3c6c60e4d7741625010e2857d45ee7d70a3e1fe35bec6423dfb125f4c9e358b5'
 
 
 def original_ui(game, path):
-    if not path or not path.is_file() or path.stat().st_size != 53149040:
+    if not path or not path.is_file() or path.stat().st_size != 54197628:
         return None
     data = path.read_bytes()
     if sha(data) != UI_DIGEST:

@@ -34,6 +34,15 @@ Odyssey: score 600, run 600
                 self.assertEqual(r["authority"]["agreed"], 1)
                 self.assertFalse(r["matched_at_logged_precision"])
 
+    def test_intermediate_damage(self):
+        host = self.host.replace("1 1 1 1 300.", "1 1 1 1 320.000 330.000 1 0\nAuthority host 1 1 1 2 300.")
+        guest = self.guest.replace("1 1 1 1 300.", "1 1 1 2 300.")
+        self.assertFalse(compare(host, guest)["matched_at_logged_precision"])
+        guest = guest.replace("Pair clock", "Authority intermediate 1 1 1 1 320.000 330.000 1\nPair clock")
+        self.assertTrue(compare(host, guest)["matched_at_logged_precision"])
+        self.assertFalse(compare(host, guest.replace("320.", "319."))["matched_at_logged_precision"])
+        self.assertFalse(compare(host, guest.replace("Pair clock", "Authority correction 1 1 1\nPair clock"))["matched_at_logged_precision"])
+
     def test_power_event_timing(self):
         events = "Pair erase 5 0 1 native\nPair stop 13 1 34500\n"
         host = self.host.replace("Pair clock", events + "Pair clock")

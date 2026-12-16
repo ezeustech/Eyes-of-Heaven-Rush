@@ -152,7 +152,7 @@ typedef struct {
 } OdStep;
 // A ledger belongs to one host step. Never consume a retransmission, other
 // round, stale phase, or a result for a fighter with a different maximum.
-typedef struct { uint32_t serial,tick; unsigned applied,life; } OdLedger;
+typedef struct { uint32_t serial,tick; unsigned applied,life; uint8_t seen[4]; } OdLedger;
 static inline int od_claim_hit(OdLedger *l,const OdStep *s,unsigned id,float maximum,int flush){
     if(id>=4 || !l->serial || l->serial!=s->serial || !l->tick || l->tick!=s->tick ||
        (l->applied&(1u<<id)) || !s->combat.contacts[id] ||
@@ -162,6 +162,26 @@ static inline int od_claim_hit(OdLedger *l,const OdStep *s,unsigned id,float max
     return 1;
 }
 
+// A host can resolve several native contacts on the same fighter in one
+// step. Let matching local calls run in order. Commit the wire result only
+// on the final call, or at the phase boundary if a local call is missing.
+enum { OD_IGNORE=0, OD_PARTIAL=1, OD_COMMIT=2 };
+static inline int od_contact(OdLedger *l,const OdStep *s,unsigned id,float maximum){
+    if(id>=4 || !l->serial || l->serial!=s->serial || !l->tick || l->tick!=s->tick ||
+       (l->applied&(1u<<id)) || !od_combat_valid(&s->combat,id,maximum))return OD_IGNORE;
+    unsigned count=s->combat.contacts[id];
+    if(!count || l->seen[id]>=count)return OD_IGNORE;
+    if(l->seen[id]+1u<count){
+        l->seen[id]++;
+        return OD_PARTIAL;
+    }
+    if(!od_claim_hit(l,s,id,maximum,0))return OD_IGNORE;
+    l->seen[id]++;
+    return OD_COMMIT;
+}
+static inline int od_life_due(const OdStep *s,unsigned serial,unsigned id){
+    return id<4 && serial && s->serial==serial && s->tick && (s->poses&(1u<<id))!=0;
+}
 typedef struct { OdStep step[3]; } OdStream;
 // Store a two-bit opponent selection for each fighter in the existing byte.
 // 0 unknown, 1 unlocked, 2/3 opposing team's first/second slot.

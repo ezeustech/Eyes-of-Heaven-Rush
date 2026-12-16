@@ -205,12 +205,20 @@ static void od_store_life(uintptr_t life,unsigned id,const char *source){
 // No local contact was reported. Complete the authoritative transaction
 // before the next life callback or the next controller pass, whichever
 // comes first. Never repeat it after a retransmission.
-static void od_before_life(unsigned id,uintptr_t life){
+static int od_before_life(unsigned id,uintptr_t life){
     if(!od_fresh || !od_authority() || id>=4 || od_role()!=2 ||
-       od_life_slot((uintptr_t)image,life)!=id)return;
+       od_life_slot((uintptr_t)image,life)!=id)return 1;
+    // The guest may still receive life callbacks while the host pauses
+    // its fighter loop. Keep native processing but don't advance Odyssey's
+    // per-fighter clock or mark a damage phase that the host never entered.
+    if(!od_life_due(&od_step,od_round,id)){
+        if(od_partner.trace)printf("Pair hold %u %u\n",od_step.tick,id);
+        return 0;
+    }
     if(od_claim_hit(&od_ledger,&od_step,id,*(float*)(life+0x1c),0))
         od_store_life(life,id,"early");
     od_ledger.life|=1u<<id;
+    return 1;
 }
 static void od_close_step(void){
     if(!od_fresh || !od_authority() || od_role()!=2 || od_step.serial!=od_round)return;
@@ -253,13 +261,30 @@ static void __attribute__((ms_abi)) od_damage(uint64_t life,uint64_t nonlethal,
         return;
     }
     regs[7]=0;
-    if(!od_fresh || !od_claim_hit(&od_ledger,&od_step,id,maximum,0)){
+    int path=od_fresh?od_contact(&od_ledger,&od_step,id,maximum):OD_IGNORE;
+    if(path==OD_IGNORE){
         if(od_partner.trace)printf("Authority suppressed %u %u %u\n",od_round,od_step.tick,id);
         return;
     }
     // Keep the local engine's linked meters on a matching native contact.
     // Use only the guest's own call arguments, never invoke a remote payload.
-    damage(life,amount,ratio,(unsigned)nonlethal,force);
+    if(path==OD_PARTIAL){
+        // An earlier local hit cannot decide a KO before the final result.
+        damage(life,amount,ratio,1,0);
+        if(od_partner.trace)printf("Authority intermediate %u %u %u %u %.3f %.3f %u\n",
+            od_round,od_step.tick,id,od_ledger.seen[id],*(float*)(life+0x18),
+            *(float*)(life+0x8c),od_bars(od_bar_flags(life)));
+        return;
+    }
+    unsigned native_ko=damage(life,amount,ratio,(unsigned)nonlethal,force);
+    if(od_partner.trace){
+        float hp=*(float*)(life+0x18),recovery=*(float*)(life+0x8c);
+        if(!(recovery>=0 && recovery<=maximum))recovery=hp;
+        if(hp!=c->hp[id] || recovery!=c->recovery[id] ||
+           !!(native_ko && !hp)!=!!(c->status[id]&OD_KO) || od_bars(od_bar_flags(life))!=(c->status[id]>>4))
+            printf("Authority correction %u %u %u %.3f/%.3f %.3f/%.3f\n",od_round,
+                   od_step.tick,id,hp,c->hp[id],recovery,c->recovery[id]);
+    }
     od_store_life(life,id,"contact");
     regs[7]=!!(c->status[id]&OD_KO);
 }

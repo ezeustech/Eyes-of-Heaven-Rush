@@ -1746,9 +1746,9 @@ static void __attribute__((ms_abi)) rush_life_tick(uint64_t life, uint64_t slot,
     uintptr_t actor=active_member<12 ? *(uintptr_t*)(owner+0x50+8*active_member) : 0;
     float *current=(float*)(life+0x18);
     if (*(uintptr_t*)(owner+0x358)==life) {
-        if(od_role()==2)od_before_life(id,life);
+        int due=od_role()!=2 || od_before_life(id,life);
         if (rush_balance) rush_flash_tick(id,owner,base);
-        *current=rot_tick(id,*current,rush_stop_hz,actor ? *(unsigned*)(actor+0x5738) : 0,actor ? (float*)(actor+0x80) : NULL);
+        if(due)*current=rot_tick(id,*current,rush_stop_hz,actor ? *(unsigned*)(actor+0x5738) : 0,actor ? (float*)(actor+0x80) : NULL);
         if (od_role() && rot_pair_sending()) od_recovery_tick(id,life);
     }
     if (rush_camera_live) {

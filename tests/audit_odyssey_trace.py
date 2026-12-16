@@ -43,9 +43,17 @@ def authority_detail(host, guest):
     slot is committed once at its last resolved value for that step."""
     sent, applied, paths = {}, {}, {}
     duplicate = 0
+    intermediate, received = {}, {}
     for m in re.finditer(r"Authority host (\d+) (\d+) (\d) (\d+) ([\d.]+) ([\d.]+) (\d) (\d)", host):
         key = m.group(1, 2, 3)
+        if key in sent:
+            old = sent[key]
+            intermediate[key + (old[0],)] = old[1:4]
         sent[key] = m.group(4, 5, 6, 7, 8)
+    for m in re.finditer(r"Authority intermediate (\d+) (\d+) (\d) (\d+) ([\d.]+) ([\d.]+) (\d)", guest):
+        key = m.group(1, 2, 3, 4)
+        duplicate += key in received
+        received[key] = m.group(5, 6, 7)
     for m in re.finditer(r"Authority applied (\d+) (\d+) (\d) (\d+) ([\d.]+) ([\d.]+) (\w+) (\d) (\d)", guest):
         key = m.group(1, 2, 3)
         duplicate += key in applied
@@ -53,6 +61,11 @@ def authority_detail(host, guest):
         paths[m[7]] = paths.get(m[7], 0) + 1
     agreed = sum(applied.get(k) == v for k, v in sent.items())
     return dict(slots=sorted({int(k[2]) for k in sent}),
+                intermediate=len(intermediate),
+                intermediate_errors=sum(intermediate.get(k) != received.get(k)
+                                        for k in intermediate.keys() | received.keys()),
+                native_corrections=guest.count("Authority correction "),
+                held_callbacks=guest.count("Pair hold "),
                 lock_overrides=guest.count("Authority lock "),
                 contacts=sum(int(z[0]) for z in sent.values()), host_steps=len(sent),
                 applied_steps=len(applied), agreed=agreed, paths=paths,
@@ -100,6 +113,8 @@ def compare(host, guest):
         "damage_without_local_contact": sum(n for path, n in authority["paths"].items()
                                              if path != "contact"),
         "suppressed_local_calls": authority["suppressed"],
+        "intermediate_damage_errors": authority["intermediate_errors"],
+        "native_health_corrections": authority["native_corrections"],
         "power_gate_overrides": authority["lock_overrides"],
         "power_events_disagree": int(powers[0] != powers[1]),
         "power_repairs": g.count("Pair erase suppressed ") + g.count("Pair erase missing ")

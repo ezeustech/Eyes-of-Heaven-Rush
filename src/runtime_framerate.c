@@ -241,11 +241,18 @@ void runtime_framerate_flag_wait(const void *ret) {
                     menu_state=(int)read_field(menu+0x134);
                 uintptr_t scores=read_field(read_field(base+0x2237198)+0x25b8);
                 if(scores && result_state>=4){
-                    uint64_t pair=read_field(scores+0x120);
-                    unsigned time=(unsigned)pair,life=(unsigned)(pair>>32);
-                    unsigned quality=(unsigned)read_field(scores+0x128);
-                    unsigned total=(unsigned)read_field(scores+0x130);
-                    if((uint64_t)time+life+quality==total && total<=1000000u)points=(int)total;
+                    uint64_t first=read_field(scores+0x120),second=read_field(scores+0x128);
+                    uint64_t totals=read_field(scores+0x130);
+                    points=rot_score_total(first,second,totals);
+                    if(od_role() && getenv("BB_ODYSSEY_COOP_TRACE")){
+                        static uint64_t last;
+                        if(last!=totals){
+                            last=totals;
+                            printf("Pair scorecard %u %u %u %u subtotal %u final %u accepted %d\n",
+                                   (unsigned)first,(unsigned)(first>>32),(unsigned)second,(unsigned)(second>>32),
+                                   (unsigned)totals,(unsigned)(totals>>32),points);
+                        }
+                    }
                 }
             }
         }

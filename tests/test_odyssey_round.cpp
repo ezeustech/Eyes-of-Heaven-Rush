@@ -1,8 +1,15 @@
 #include "../src/odyssey_round.hpp"
+#include "../src/rotation_bridge.h"
 #include <cassert>
 #include <set>
 using namespace Rotation;
 int main(){
+    auto fields=[](uint32_t lo,uint32_t hi){return lo|(uint64_t(hi)<<32);};
+    assert(rot_score_total(fields(0,6400),fields(3640,500),fields(10040,10540))==10540);
+    assert(rot_score_total(fields(0,6400),fields(3640,0),fields(10040,10040))==10040);
+    assert(rot_score_total(fields(0,6400),fields(3640,500),fields(10040,10040))==-1);
+    assert(rot_score_total(fields(0,6400),fields(3640,500),fields(9999,10540))==-1);
+    assert(rot_score_total(0,0,0)==0 && rot_score_total(UINT64_MAX,1,0)==-1);
     duo=true;
     GradeSync hostGrade{},guestGrade{};
     assert(!hostGrade.host(1,-1,true,false));

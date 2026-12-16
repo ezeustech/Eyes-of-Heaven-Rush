@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.3"><img alt="Release notes" src="https://img.shields.io/badge/Party-Preview-ffcf73?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.4/Rush-Party-Internet.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.4"><img alt="Release notes" src="https://img.shields.io/badge/Party-Preview-ffcf73?style=for-the-badge&amp;labelColor=101e34"></a>
   <a href="LICENSE"><img alt="GPL version 2" src="https://img.shields.io/badge/License-GPL_2.0-cedae5?style=for-the-badge&amp;labelColor=101e34"></a>
 </p>
 
@@ -25,14 +25,16 @@
 
 **Looking for Import PKG?** Choose Rush-Party-Internet.zip below. The [older offline download](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0) requires an extracted folder.
 
-1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Allow 10 GiB for the game plus 5 GiB for Rush.
+1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.4/Rush-Party-Internet.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Allow 10 GiB for the game plus 5 GiB for Rush.
 2. Open **PS4Port.exe → Game → Import PKG**. Choose your own supported PKG and a separate destination. Rush downloads and verifies [Orbis](https://github.com/Antti/orbis/releases/tag/v0.6.0) to prepare the game locally. If you already have a decrypted folder, select it under **Game folder**.
 3. On **Home**, choose your mods and press **Play**. The first launch builds local caches. Keep the original game folder available.
 4. For a run, go to **Mode Select → Free Battle**, highlight **1P vs COM** and press **Square** (Xbox **X**, keyboard **F**). Choose **Random Fights** or **Custom Run**.
 
 **Playing together?** Enable both mods. Open **Party & friends**, host an Internet party and share the invite privately. Both players ready up and open Free Battle after the host starts the games. [Full party guide →](https://github.com/ezeustech/Eyes-of-Heaven-Rush/blob/party/docs/jojo/coop-lab.md)
 
-The launcher checks GitHub for new Party previews when it opens. When idle it can download a new release, verify the SHA-256 digest from GitHub and restart. Change either preference in **Advanced**. Updates preserve your saves and settings.
+**Seeing Russian menus?** Open **Mods & settings → English patch**, then restart the game. This option translates the supported Russian text replacement and recreates Mode Select labels. It leaves your original files in place. Some images may still contain Russian, and the custom translations are machine-assisted.
+
+Choose **Check for updates** on Home to check manually. The launcher checks GitHub for new Party previews when it opens. When idle it can download a new release, verify the SHA-256 digest from GitHub and restart. Change either preference in **Advanced**. Updates preserve your saves and settings.
 
 ## Two independent mods
 

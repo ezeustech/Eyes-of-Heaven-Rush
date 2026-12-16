@@ -144,22 +144,25 @@ static unsigned od_basis_set;
 static void od_basis(uint64_t ctrl,uint64_t out,uint64_t addr,uint64_t *regs){
     typedef int (__attribute__((sysv_abi)) *Basis)(uintptr_t,uintptr_t);
     regs[7]=(unsigned)((Basis)addr)(ctrl,out);
-    if(!regs[7] || !od_round || !rot_pair_sending())return;
+    if(!od_round || !rot_pair_sending() || !ctrl || !out)return;
     uintptr_t owner=*(uintptr_t*)(ctrl+0x18);
     if(!owner || *(unsigned*)(owner+0x100))return;
     unsigned id=*(unsigned*)(owner+0x104);
     if(id>1)return;
     float *v=(float*)out;
-    if(id==(unsigned)od_role()-1){
+    if(regs[7] && id==(unsigned)od_role()-1){
         od_forward[0]=v[0];od_forward[1]=v[1];
     }
     if(od_step.serial!=od_round || !(od_step.pads&(1u<<id)))return;
     OdControl *pad=&od_step.control[id];
-    if(od_role()==1 && !(od_basis_set&(1u<<id)) && (id==0 || (!pad->x && !pad->y))){
+    if(regs[7] && od_role()==1 && !(od_basis_set&(1u<<id)) && (id==0 || (!pad->x && !pad->y))){
         OdSample s=od_sample(od_round,od_step.tick,(OdysseyPartner){0},v[0],v[1]);
         pad->x=s.x;pad->y=s.y;
     }
-    if(od_project(pad,v))od_basis_set|=1u<<id;
+    if(od_project(pad,v)){
+        od_basis_set|=1u<<id;
+        regs[7]=1;
+    }
 }
 static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
         uint64_t base,uint64_t c,uint64_t *regs){
@@ -170,6 +173,28 @@ static void __attribute__((ms_abi)) od_action_basis(uint64_t ctrl,uint64_t out,
         uint64_t base,uint64_t c,uint64_t *regs){
     (void)c;
     od_basis(ctrl,out,base+0x7f3ec0,regs);
+}
+// Read the native fighter's final signed angle after its own controller
+// update. Remain on the original path outside an active shared frame.
+static void __attribute__((ms_abi)) od_controller_angle(uint64_t ctrl,uint64_t b,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)b;(void)c;
+    typedef int (__attribute__((sysv_abi)) *Angle)(uintptr_t);
+    int local=((Angle)(base+0x7f15d0))(ctrl);
+    regs[7]=(uint32_t)local;
+    if(!od_round || od_intro!=3 || od_step.serial!=od_round ||
+       rot_pair_sending()!=od_round)return;
+    uintptr_t owner=*(uintptr_t*)(ctrl+0x18);
+    if(!owner || *(unsigned*)(owner+0x100))return;
+    unsigned id=*(unsigned*)(owner+0x104);
+    if(id>=2)return;
+    if(od_role()==1)od_store_angle(&od_step,id,local);
+    else if(od_fresh){
+        int resolved=od_angle(&od_step,od_round,id,local);
+        if(od_partner.trace && local!=resolved)
+            printf("Pair heading %u %u %d/%d\n",od_step.tick,id,local,resolved);
+        regs[7]=(uint32_t)resolved;
+    }
 }
 static void od_send_controls(unsigned serial) {
     OdysseyPartner pad;
@@ -481,6 +506,10 @@ static void odyssey_controls_install(uint64_t size) {
     if(od_role() && !memcmp(image+0x7f25a9,"\xe8\xc2\x00\x00\x00",5))
         callback_thunk_to(image+0x7f25a9,0,(const void*)od_view_basis,image+0x7f25ae);
     if(od_role()){
+        unsigned char *heading=image+0x7f127b;
+        if(!memcmp(heading,"\xe8\x50\x03\x00\x00",5) &&
+           callback_thunk_to(heading,0,(const void*)od_controller_angle,heading+5))
+            puts("Odyssey: shared controller angle ready");
         static const unsigned calls[]={0x7f1634,0x7f3fdb,0x7f406b,0x7f410b,0x7f41ab};
         unsigned installed=0;
         for(unsigned i=0;i<sizeof calls/sizeof *calls;++i){

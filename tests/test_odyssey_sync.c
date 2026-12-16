@@ -33,6 +33,22 @@ int main(void){
     OdStep step={.serial=7,.pads=3,.poses=1};
     assert(od_clock_ms(450,30)==15000 && od_clock_ms(900,60)==15000);
     assert(od_clock_ms(449,30)<15000);
+    OdStep angles={.serial=8,.tick=3,.pads=3};
+    assert(od_angle(&angles,8,0,17)==17);
+    for(int angle=-32768;angle<=32768;angle++){
+        od_store_angle(&angles,0,angle);
+        od_store_angle(&angles,1,-angle);
+        assert(od_step_valid(&angles,8));
+        assert(od_angle(&angles,8,0,123)==angle);
+        assert(od_angle(&angles,8,1,123)==-angle);
+    }
+    assert(od_angle(&angles,7,1,12)==12);
+    angles.control[0].angle=32769;
+    assert(!od_step_valid(&angles,8) && od_angle(&angles,8,0,12)==12);
+    angles.control[0].angle=0;angles.pads=4;
+    assert(!od_step_valid(&angles,8));
+    angles.pads=16;
+    assert(!od_step_valid(&angles,8));
     OdTriggers triggers={0};
     OdStep input={.serial=7,.pads=3,.tick=1};
     input.control[1].buttons=0x800;
@@ -51,7 +67,7 @@ int main(void){
     float a[]={.3f,.4f,.8f},b[]={1,0,.1f};
     OdControl basis=od_pack_control(od_sample(8,1,raw,.3f,.4f));
     assert(od_project(&basis,a) && od_project(&basis,b));
-    assert(a[0]==b[0] && a[1]==b[1] && a[2]==.8f && b[2]==.1f);
+    assert(a[0]==b[0] && a[1]==b[1] && a[2]==0 && b[2]==0);
     assert(fabsf(a[0]-.6f)<.001f && fabsf(a[1]-.8f)<.001f);
     assert(!od_project(&(OdControl){0},a));
     for(unsigned i=0;i<4;i++)od_set_focus(&input,i,3-i);

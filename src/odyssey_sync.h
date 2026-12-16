@@ -73,7 +73,10 @@ static inline int od_replay(uint32_t *raw,const OdDecision *d,unsigned serial){
 // four health/position samples. The sender commits complete steps only.
 typedef struct {
     uint16_t buttons;
-    uint8_t lx,ly,rx,ry,l2,r2;
+    uint8_t lx,ly,rx,ry;
+    // This reader uses digital L2/R2 in buttons. Reuse the two unused
+    // analog pressure bytes for the resolved stick angle in native units.
+    uint16_t angle;
     int16_t x,y;
 } OdControl;
 typedef struct { uint32_t flags[4]; float vectors[9]; uint32_t target; } OdIntent;
@@ -135,19 +138,32 @@ static inline uint64_t od_clock_ms(uint32_t tick,unsigned hz){
 }
 
 static inline OdControl od_pack_control(OdSample s){
-    return (OdControl){s.buttons,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,s.x,s.y};
+    return (OdControl){s.buttons,s.lx,s.ly,s.rx,s.ry,0,s.x,s.y};
 }
 static inline OdysseyPartner od_unpack_control(OdControl s){
-    return (OdysseyPartner){s.buttons&0xfff6,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,1};
+    return (OdysseyPartner){s.buttons&0xfff6,s.lx,s.ly,s.rx,s.ry,0,0,1};
 }
-// Both simulations use exactly the same normalized stick projection.
-// Preserve the native camera itself, including pitch.
+// Each pair of pad bits encodes presence, heading validity and sign.
+// Preserve both +/-180 degree endpoints (32768 native turn units).
+static inline void od_store_angle(OdStep *s,unsigned id,int angle){
+    if(id>=2 || !(s->pads&(1u<<id)) || angle < -32768 || angle > 32768)return;
+    s->control[id].angle=(uint16_t)(angle<0?-angle:angle);
+    s->pads=(uint8_t)((s->pads&~(16u<<id))|(4u<<id)|(angle<0?(16u<<id):0));
+}
+static inline int od_angle(const OdStep *s,unsigned serial,unsigned id,int fallback){
+    if(!serial || s->serial!=serial || !s->tick || id>=2 ||
+       (s->pads&(5u<<id))!=(5u<<id) || s->control[id].angle>32768)return fallback;
+    int value=s->control[id].angle;
+    return (s->pads&(16u<<id))?-value:value;
+}
+// Only the movement calculation uses this flat vector. The displayed
+// camera and its pitch stay local.
 static inline int od_project(const OdControl *pad,float *v){
     float x=pad->x/32766.f,y=pad->y/32766.f;
     float r=x*x+y*y;
     if(!(r>.99f && r<1.01f))return 0;
     float scale=1.f/sqrtf(r);
-    v[0]=x*scale;v[1]=y*scale;
+    v[0]=x*scale;v[1]=y*scale;v[2]=0.f;
     return 1;
 }
 static inline void od_record_cpu(OdStep *step,unsigned i,const uint32_t *raw,unsigned target){
@@ -169,7 +185,12 @@ static inline int od_apply_cpu(const OdStep *step,unsigned i,unsigned serial,uin
 }
 static inline int od_step_valid(const OdStep *s,unsigned serial){
     if(!serial || s->serial!=serial || !s->tick ||
-       s->poses>15 || s->cpus>3 || s->pads>3)return 0;
+       s->poses>15 || s->cpus>3 || s->pads>63)return 0;
+    for(unsigned i=0;i<2;i++){
+        if((s->pads&(4u<<i)) && !(s->pads&(1u<<i)))return 0;
+        if((s->pads&(16u<<i)) && !(s->pads&(4u<<i)))return 0;
+        if(s->control[i].angle>32768)return 0;
+    }
     for(unsigned i=0;i<4;i++)if(s->bars[i]>8 || (s->bars[i] && !(s->poses&(1u<<i))))return 0;
     for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){
         const OdPose *p=&s->actor[i];

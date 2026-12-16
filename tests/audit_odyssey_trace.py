@@ -15,6 +15,29 @@ def unique(pattern, text):
     return matches[0] if len(matches) == 1 else None
 
 
+def combat_detail(checks):
+    """Distinguish isolated discrepancies from sustained animation divergence."""
+    last = {}
+    longest = 0
+    first_action = first_damage = None
+    largest_damage = 0
+    for t, player, local, host, hp, target, _ in checks:
+        tick = int(t)
+        if local != host:
+            previous, streak = last.get(player, (-1, 0))
+            streak = streak + 1 if tick == previous + 1 else 1
+            last[player] = tick, streak
+            longest = max(longest, streak)
+            if first_action is None:
+                first_action = dict(tick=tick, slot=int(player), guest=local, host=host)
+        if hp != target:
+            largest_damage = max(largest_damage, abs(int(hp) - int(target)))
+            if first_damage is None:
+                first_damage = dict(tick=tick, slot=int(player), guest=int(hp), host=int(target))
+    return dict(first_action=first_action, longest_action_mismatch_ticks=longest,
+                first_hp=first_damage, largest_hp_difference=largest_damage)
+
+
 def compare(host, guest):
     peers = host, guest
     ready = [unique(r"^(\d+), ready after", s) for s in peers]
@@ -57,6 +80,7 @@ def compare(host, guest):
                and tallies[0] == tallies[1] and cooldowns[0] == cooldowns[1]
                and tallies[0][0] == grades[0][1])
     return dict(rounds=ready, grades=grades, tallies=tallies, actor_samples=len(checks),
+                combat=combat_detail(checks), angle_repairs=g.count("Pair heading "),
                 last_sample_tick=last, cpu_samples=len(shared), bar_repairs=g.count("Pair bars"),
                 cooldowns_match=cooldowns[0] == cooldowns[1], differences=errors,
                 complete=complete, matched_at_logged_precision=matched)

@@ -24,6 +24,18 @@ Odyssey: score 600, run 600
                 report = compare(self.sample, self.sample.replace(a, b))
                 self.assertFalse(report["matched_at_logged_precision"])
 
+    def test_drift_by_fighter(self):
+        guest = self.sample.replace("Pair check", """Pair heading 1 0 -200/200
+Pair check 1 0 act 4/5 hp 299/300 error 0.00
+Pair check 2 0 act 4/5 hp 300/300 error 0.00
+Pair check 4 0 act 4/5 hp 305/300 error 0.00
+Pair check""")
+        report = compare(self.sample, guest)
+        self.assertEqual(report["angle_repairs"], 1)
+        self.assertEqual(report["combat"]["longest_action_mismatch_ticks"], 2)
+        self.assertEqual(report["combat"]["first_hp"]["guest"], 299)
+        self.assertEqual(report["combat"]["largest_hp_difference"], 5)
+
     def test_incomplete(self):
         for text in ["", self.sample.split("Odyssey: score")[0], self.sample * 2]:
             self.assertFalse(compare(self.sample, text)["complete"])

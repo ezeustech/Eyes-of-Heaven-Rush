@@ -2,6 +2,20 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    OdRoll a_rolls[256]={0},b_rolls[256]={0};
+    for(unsigned i=0;i<300;i++){
+        uint32_t roll=od_roll(a_rolls,124,333,0);
+        assert(roll<=0x7fffffff && od_roll(b_rolls,124,333,42)==roll);
+        od_roll(b_rolls,124,555,42);
+    }
+    assert(od_roll(a_rolls,0,88,32)==32);
+    assert(od_charge(0)==1 && od_charge(1)==65535 && od_charge(NAN)==0);
+    assert(od_fraction(0,.8f)==.8f && od_fraction(od_charge(.5f),0)==.5f);
+    OdStep event={.serial=8,.tick=2};
+    event.events.erase[1]=2;
+    assert(od_step_valid(&event,8));
+    event.events.erase[1]=3;
+    assert(!od_step_valid(&event,8));
     assert(sizeof(OdHistory)<=OD_FRAME-OD_INPUT);
     assert(sizeof(OdStream)<=OD_FRAME-OD_STEPS);
     OdysseyPartner raw={.lx=255,.ly=128,.rx=128,.ry=128,.connected=1},decoded={0};
@@ -49,7 +63,7 @@ int main(void){
     assert(!od_step_valid(&angles,8));
     angles.pads=16;
     assert(!od_step_valid(&angles,8));
-    assert(sizeof(OdStep)==288 && sizeof(OdStream)+OD_STEPS==OD_FRAME);
+    assert(sizeof(OdStep)==304 && sizeof(OdStream)+OD_STEPS==OD_FRAME);
     // Four simultaneous targets including a multi-hit sequence on slot 0.
     OdStep exchange={.serial=3,.tick=15};
     OdLedger ledger={.serial=3,.tick=15};

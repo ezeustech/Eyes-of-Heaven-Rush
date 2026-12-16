@@ -34,6 +34,15 @@ Odyssey: score 600, run 600
                 self.assertEqual(r["authority"]["agreed"], 1)
                 self.assertFalse(r["matched_at_logged_precision"])
 
+    def test_power_event_timing(self):
+        events = "Pair erase 5 0 1 native\nPair stop 13 1 34500\n"
+        host = self.host.replace("Pair clock", events + "Pair clock")
+        guest = self.guest.replace("Pair clock", events + "Pair clock")
+        self.assertTrue(compare(host, guest)["matched_at_logged_precision"])
+        for a, b in [("native", "late"), ("erase 5", "erase 6"), ("34500", "35000"),
+                     ("Pair stop", "Pair erase suppressed 6 0 1\nPair stop")]:
+            self.assertFalse(compare(host, guest.replace(a, b))["matched_at_logged_precision"])
+
     def test_consecutive_tallies(self):
         def second(s, total=1200):
             return (s.replace("1, ready", "2, ready").replace("grade 1,", "grade 2,")

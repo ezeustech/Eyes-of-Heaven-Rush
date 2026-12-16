@@ -17,9 +17,9 @@ from nacl.exceptions import CryptoError
 from nacl.secret import SecretBox
 from nacl.signing import SigningKey, VerifyKey
 
-VERSION = b'RUSH-pair-07'
+VERSION = b'RUSH-pair-08'
 TTL = 600
-FRAME = 1104
+FRAME = 1152
 RX = slice(FRAME,2*FRAME)
 RX_SEQ = slice(2*FRAME,2*FRAME+8)
 TX_SEQ = slice(2*FRAME+8,2*FRAME+16)

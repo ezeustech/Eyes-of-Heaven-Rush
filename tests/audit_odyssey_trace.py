@@ -84,6 +84,14 @@ def compare(host, guest):
     a, b = decisions(h), decisions(g)
     shared = a.keys() & b.keys()
     authority = authority_detail(h, g)
+    # Compare event timing and normalized charge, not just the later cooldown.
+    powers = [re.findall(r"Pair (erase|stop) (\d+) (\d) (\d+)", text) for text in (h, g)]
+    # Draw totals can include local presentation. Compare counts as diagnostics
+    # without assuming a different number of calls is a different action.
+    rolls = [{int(t): int(count) for t, count in re.findall(r"Pair rolls (\d+) (\d+)", text)
+              if int(t) <= last} for text in (h, g)]
+    divergent = sorted(t for t in rolls[0].keys() | rolls[1].keys()
+                       if rolls[0].get(t, 0) != rolls[1].get(t, 0))
     # A successful correction proves delivery, not matching simulation.
     # A pair of older logs with neither side tracing damage is inconclusive.
     errors = {
@@ -93,6 +101,9 @@ def compare(host, guest):
                                              if path != "contact"),
         "suppressed_local_calls": authority["suppressed"],
         "power_gate_overrides": authority["lock_overrides"],
+        "power_events_disagree": int(powers[0] != powers[1]),
+        "power_repairs": g.count("Pair erase suppressed ") + g.count("Pair erase missing ")
+                         + len(re.findall(r"Pair erase \d+ \d \d late", g)),
         "heading_repairs": g.count("Pair heading "),
         "bar_repairs": g.count("Pair bars"),
         "duplicate_samples": len(checks) - len({(row[0], row[1]) for row in checks}),
@@ -119,6 +130,8 @@ def compare(host, guest):
                and tallies[0] == tallies[1] and cooldowns[0] == cooldowns[1]
                and tallies[0][0] == grades[0][1])
     return dict(rounds=ready, grades=grades, tallies=tallies, actor_samples=len(checks),
+                powers=powers, different_draw_counts=len(divergent),
+                first_different_draw_count=divergent[0] if divergent else None,
                 authority=authority, combat=combat_detail(checks), angle_repairs=g.count("Pair heading "),
                 last_sample_tick=last, cpu_samples=len(shared), bar_repairs=g.count("Pair bars"),
                 cooldowns_match=cooldowns[0] == cooldowns[1], differences=errors,

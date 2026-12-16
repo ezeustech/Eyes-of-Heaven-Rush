@@ -88,6 +88,99 @@ static uint32_t *od_bar_flags(uintptr_t life){
 static int od_authority(void){
     return od_role() && od_intro==3 && od_round && rot_pair_sending()==od_round;
 }
+// Party simulation only. Preserve native RNG consumption for menus,
+// non-battle threads and all callers outside the gameplay image.
+static _Thread_local OdRoll od_rolls[256];
+static _Thread_local unsigned od_roll_count,od_roll_salt;
+static unsigned od_erase_done;
+static int od_erase_installed;
+static void __attribute__((ms_abi)) od_random(uint64_t a,uint64_t b,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)a;(void)b;(void)c;
+    typedef uint64_t (__attribute__((sysv_abi)) *Random)(void);
+    regs[7]=((Random)(base+0xaf1960))();
+    uintptr_t site=regs[25]-base;
+    if(!od_roll_salt || site>=0x9d0000 || !od_authority())return;
+    regs[7]=od_roll(od_rolls,od_roll_salt,(uint32_t)site,(uint32_t)regs[7]);
+    ++od_roll_count;
+}
+static void od_start_events(void){
+    od_roll_count=od_erase_done=0;
+    od_roll_salt=od_intro==3 ? od_step.events.salt:0;
+    if(od_roll_salt)memset(od_rolls,0,sizeof od_rolls);
+}
+typedef uintptr_t (__attribute__((sysv_abi)) *OdEraseFn)(uintptr_t,unsigned);
+static unsigned od_diavolo(uintptr_t base,uintptr_t pl){
+    if(!pl || *(uintptr_t*)pl!=base+0x1f11480)return 4;
+    uintptr_t owner=*(uintptr_t*)(pl+0x6140);
+    if(!owner)return 4;
+    unsigned idx=*(unsigned*)(owner+0xb0);
+    if(idx>=12 || *(uintptr_t*)(owner+0x50+8*idx)!=pl)return 4;
+    return *(unsigned*)(owner+0x104);
+}
+static uintptr_t od_erase_call(uintptr_t base,uintptr_t pl,unsigned kind,int late){
+    OdEraseFn original=(OdEraseFn)(base+0x453de0);
+    unsigned id=od_authority() && od_step.serial==od_round ? od_diavolo(base,pl):4;
+    if(id>=4)return late?0:original(pl,kind);
+    if(od_role()==2){
+        if(!od_fresh || !kind || od_step.events.erase[id]!=kind || (od_erase_done&(1u<<id))){
+            if(od_partner.trace)printf("Pair erase suppressed %u %u %u\n",od_step.tick,id,kind);
+            return 0;
+        }
+        od_erase_done|=1u<<id;
+    }
+    uintptr_t result=original(pl,kind);
+    if(od_role()==1)od_step.events.erase[id]=(uint8_t)kind;
+    if(od_partner.trace)printf("Pair erase %u %u %u %s\n",od_step.tick,id,kind,late?"late":"native");
+    return result;
+}
+static void __attribute__((ms_abi)) od_erase_primary(uint64_t pl,uint64_t b,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)b;(void)c;
+    regs[7]=od_erase_call(base,pl,1,0);
+}
+static void __attribute__((ms_abi)) od_erase_secondary(uint64_t pl,uint64_t b,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)b;(void)c;
+    regs[7]=od_erase_call(base,pl,2,0);
+}
+static void od_close_events(void){
+    if(od_roll_salt && od_partner.trace && od_roll_count)
+        printf("Pair rolls %u %u\n",od_step.tick,od_roll_count);
+    od_roll_salt=0;
+    if(!od_erase_installed || od_role()!=2 || !od_fresh || !od_authority() ||
+       od_step.serial!=od_round)return;
+    for(unsigned id=0;id<4;id++){
+        unsigned kind=od_step.events.erase[id];
+        if(!kind || kind>2 || (od_erase_done&(1u<<id)))continue;
+        // Only replay the normal, locally supported Style Action. Scripted
+        // variants must originate in the matching local animation callback.
+        typedef uintptr_t (__attribute__((sysv_abi)) *Fighter)(unsigned);
+        uintptr_t pl=((Fighter)(image+0x8a6470))(id);
+        if(kind==1 && od_diavolo((uintptr_t)image,pl)==id && !*(int*)(pl+0x6414)){
+            uintptr_t owner=*(uintptr_t*)(pl+0x6140),life=*(uintptr_t*)(owner+0x358);
+            if(od_life_slot((uintptr_t)image,life)==id && *(float*)(life+0x18)>0 &&
+               !od_step.combat.cooldown[id]){
+                od_erase_call((uintptr_t)image,pl,kind,1);
+                continue;
+            }
+        }
+        if(od_partner.trace)printf("Pair erase missing %u %u %u\n",od_step.tick,id,kind);
+    }
+}
+static void od_erase_install(void){
+    if(!od_role() || image[0x51a2dc]!=0xc3 ||
+       memcmp(image+0x453dd0,"\xbe\x01\x00\x00\x00\xe9\x06\x00\x00\x00",10) ||
+       memcmp(image+0x453de0,"\x55\x48\x89\xe5\x41\x57\x41\x56",8) ||
+       memcmp(image+0x1a27ed,"\xe8\xee\x15\x2b\x00",5))return;
+    if(!callback_thunk_to(image+0x453dd0,0,(const void*)od_erase_primary,image+0x51a2dc))return;
+    if(!callback_thunk_to(image+0x1a27ed,0,(const void*)od_erase_secondary,image+0x1a27f2)){
+        memcpy(image+0x453dd0,"\xbe\x01\x00\x00\x00",5);
+        return;
+    }
+    od_erase_installed=1;
+    puts("Odyssey: host time erasure ready");
+}
 static int od_host_lock(unsigned id,int local){
     if(id>=4 || !od_authority() || od_role()!=2 || !od_fresh ||
        od_step.serial!=od_round)return local;
@@ -369,6 +462,7 @@ static void od_pace_host(unsigned serial,unsigned tick){
 }
 static void od_begin_step(unsigned serial){
     od_close_step();
+    od_close_events();
     od_ledger=(OdLedger){0};
     od_basis_set=0;
     od_fresh=0;
@@ -421,6 +515,12 @@ static void od_begin_step(unsigned serial){
         }
         ++od_steps;
         od_step=(OdStep){.serial=serial,.tick=od_steps};
+        if(od_intro==3){
+            static unsigned seed;
+            if(od_steps==1)seed=od_mix((unsigned)GetTickCount64()^serial);
+            od_step.events.salt=od_mix(seed+od_steps)|1u;
+        }
+        od_start_events();
         if(od_intro==3)for(unsigned i=0;i<4;i++)
             od_step.combat.cooldown[i]=od_cooldown(od_clock_ms(od_steps,rush_stop_hz),
                                                    rush_locks[i].until_ms,rush_locks[i].active);
@@ -447,6 +547,7 @@ static void od_begin_step(unsigned serial){
                 OdProgress ack={serial,od_seen};
                 od_publish(OD_PROGRESS,&ack,sizeof ack);
                 od_step=*s;od_fresh=1;od_wait_misses=0;
+                od_start_events();
                 od_ledger=(OdLedger){.serial=serial,.tick=s->tick};
                 break;
             }
@@ -533,6 +634,7 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
     if(od_round!=serial){
         od_stream=(OdStream){0};od_step=(OdStep){0};od_sent=(OdHistory){0};
         od_last_life=od_intro=0;
+        od_roll_salt=0;
         od_seen=od_wait_misses=od_gaps=od_steps=od_fresh=0;
         od_round=serial;od_forward[0]=od_forward[1]=0;
         od_remote=(OdSample){0};od_primary=(OdysseyFighterInput){0};od_primary_reader=0;
@@ -631,6 +733,10 @@ static void odyssey_controls_install(uint64_t size) {
         return;
     }
     if(od_role())puts("Odyssey: host damage authority installed");
+    if(od_role() && !memcmp(image+0xa6f180,"\xe9\xdb\x27\x08\x00",5) &&
+       !memcmp(image+0xaf1960,"\x55\x48\x89\xe5\xe8\x17\xfe\xff\xff\x48\xd1\xe8\x5d\xc3",14) &&
+       callback_thunk_to(image+0xa6f180,0,(const void*)od_random,image+0xaf196d))
+        puts("Odyssey: shared battle rolls ready");
     if (!callback_thunk(image+0x8ac6f5,6,(const void*)odyssey_read_pad)) return;
     if (!callback_thunk(image+0x499c20,8,(const void*)odyssey_unit_tick)) {
         memcpy(image+0x8ac6f5,"\x49\x89\xc6\x8b\x43\x10",6);

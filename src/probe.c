@@ -1872,6 +1872,11 @@ static void __attribute__((ms_abi)) rush_stop_start(uint64_t unused, uint64_t sl
     float max=*value;
     if (!(max>0 && charge>=0 && charge<=max)) return;
     float fraction=charge/max;
+    if(od_authority() && od_step.serial==od_round){
+        if(od_role()==1)od_step.events.stop[id]=od_charge(fraction);
+        if(od_role()==1 || od_fresh)fraction=od_fraction(od_step.events.stop[id],fraction);
+        if(od_partner.trace)printf("Pair stop %u %u %u\n",od_step.tick,id,od_charge(fraction));
+    }
     rush_locks[id]=(RushLock){owner,1,0,0};
     float duration=seconds*fraction;
     if (duration<1.0f) duration=1.0f;
@@ -1956,6 +1961,7 @@ static void rush_stop_install(uint64_t size) {
         goto rollback;
     rush_camera_install();
     rush_counter_install();
+    od_erase_install();
     rush_echo_install();
     printf("Rush time stop: DIO/Diego 1-9 s, Jotaro 1-5 s, Diavolo 10 s, 15 s cooldown, 2x HP, Flash Burst 30 s (%u Hz)\n",rush_stop_hz);
     return;

@@ -110,6 +110,34 @@ static inline uint16_t od_cooldown(uint64_t now,uint64_t until,unsigned active){
     if(until<=now)return 0;
     return (uint16_t)(until-now>15000?15000:until-now);
 }
+// The host chooses a salt for this battle tick. Count draws separately
+// per game call site so a different camera cannot advance the hit rolls.
+typedef struct {
+    uint32_t salt;
+    uint8_t erase[4];  // native Diavolo activation, 0 absent, 1 normal, 2 special
+    uint16_t stop[4];  // 0 absent, 1..65535 normalized time-stop charge
+} OdEvents;
+typedef struct { uint32_t site, draws; } OdRoll;
+static inline uint32_t od_mix(uint32_t x){
+    x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;return x^(x>>16);
+}
+static inline uint32_t od_roll(OdRoll *table,uint32_t salt,uint32_t site,uint32_t fallback){
+    if(!salt || !site)return fallback;
+    unsigned index=od_mix(site)&255u;
+    for(unsigned i=0;i<256;i++){
+        OdRoll *slot=&table[(index+i)&255u];
+        if(slot->site && slot->site!=site)continue;
+        slot->site=site;
+        return od_mix(od_mix(site^salt)+slot->draws++)>>1;
+    }
+    return fallback;
+}
+static inline uint16_t od_charge(float fraction){
+    return fraction>=0 && fraction<=1 ? (uint16_t)(1u+(unsigned)(fraction*65534.f+.5f)) : 0;
+}
+static inline float od_fraction(uint16_t charge,float fallback){
+    return charge ? (float)(charge-1u)/65534.f : fallback;
+}
 typedef struct { float hp,x,y,z,recovery; } OdPose;
 typedef struct {
     uint32_t serial,tick;
@@ -120,6 +148,7 @@ typedef struct {
     OdPose actor[4];
     uint16_t action[4]; // Diagnostic only. Never inject an action into the native state machine.
     OdCombat combat;
+    OdEvents events;
 } OdStep;
 // A ledger belongs to one host step. Never consume a retransmission, other
 // round, stale phase, or a result for a fighter with a different maximum.
@@ -234,6 +263,7 @@ static inline int od_step_valid(const OdStep *s,unsigned serial){
         if((s->pads&(16u<<i)) && !(s->pads&(4u<<i)))return 0;
         if(s->control[i].angle>32768)return 0;
     }
+    for(unsigned i=0;i<4;i++)if(s->events.erase[i]>2)return 0;
     for(unsigned i=0;i<4;i++)if(!od_combat_valid(&s->combat,i,1.e9f))return 0;
     for(unsigned i=0;i<4;i++)if(s->bars[i]>8 || (s->bars[i] && !(s->poses&(1u<<i))))return 0;
     for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){

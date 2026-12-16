@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest/download/Eyes-of-Heaven-Rush-win64.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest"><img alt="Release notes" src="https://img.shields.io/github/v/release/ezeustech/Eyes-of-Heaven-Rush?style=for-the-badge&amp;color=ffcf73&amp;labelColor=101e34&amp;label=Preview"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.3"><img alt="Release notes" src="https://img.shields.io/badge/Party-Preview-ffcf73?style=for-the-badge&amp;labelColor=101e34"></a>
   <a href="LICENSE"><img alt="GPL version 2" src="https://img.shields.io/badge/License-GPL_2.0-cedae5?style=for-the-badge&amp;labelColor=101e34"></a>
 </p>
 
@@ -19,21 +19,20 @@
 **Eyes of Heaven Rush** is a community Windows launcher and runtime for *JoJo’s Bizarre Adventure: Eyes of Heaven*. Build a run across eight Parts, tune the pace of combat, or play with both mods turned off.
 
 > [!IMPORTANT]
-> Bring your own decrypted PS4 **EU CUSA04909, version 1.00** game folder. This project contains no game, keys, music or character art. The PS3 version is incompatible.
-
-> [!TIP]
-> **Playing with a friend?** [Download Party Preview for Windows x64](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip) · [Setup and known issues](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.3)
->
-> Each player opens **PS4Port.exe → Game → Import PKG** and supplies their own supported EU 1.00 dump. Enable both mods, then join through **Party & friends**. The preview updates automatically on its own channel. Internet combat sync is experimental.
+> Bring your own PS4 **EU CUSA04909, version 1.00** base game dump with readable executables and modules. This project contains no game, keys, music or character art. The PS3 version is incompatible.
 
 ## Quick start
 
-1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/latest/download/Eyes-of-Heaven-Rush-win64.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Leave at least 4 GB free for mod data.
-2. Open **PS4Port.exe**. Under **Game**, select the folder containing `eboot.bin`, `sce_sys`, `sce_module` and `data`.
+**Looking for Import PKG?** Choose Rush-Party-Internet.zip below. The [older offline download](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0) requires an extracted folder.
+
+1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.3/Rush-Party-Internet.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Allow 10 GiB for the game plus 5 GiB for Rush.
+2. Open **PS4Port.exe → Game → Import PKG**. Choose your own supported PKG and a separate destination. Rush downloads and verifies [Orbis](https://github.com/Antti/orbis/releases/tag/v0.6.0) to prepare the game locally. If you already have a decrypted folder, select it under **Game folder**.
 3. On **Home**, choose your mods and press **Play**. The first launch builds local caches. Keep the original game folder available.
 4. For a run, go to **Mode Select → Free Battle**, highlight **1P vs COM** and press **Square** (Xbox **X**, keyboard **F**). Choose **Random Fights** or **Custom Run**.
 
-The launcher checks GitHub when it opens. When idle it can download a new release, verify the SHA-256 digest from GitHub and restart. Change either preference in **Advanced**. Updates preserve your saves and settings.
+**Playing together?** Enable both mods. Open **Party & friends**, host an Internet party and share the invite privately. Both players ready up and open Free Battle after the host starts the games. [Full party guide →](https://github.com/ezeustech/Eyes-of-Heaven-Rush/blob/party/docs/jojo/coop-lab.md)
+
+The launcher checks GitHub for new Party previews when it opens. When idle it can download a new release, verify the SHA-256 digest from GitHub and restart. Change either preference in **Advanced**. Updates preserve your saves and settings.
 
 ## Two independent mods
 
@@ -69,7 +68,7 @@ Use **L2 + R2** for a defensive Flash Burst. It recharges over 30 seconds of act
 | 30 FPS | Default and recommended |
 | 60 and 120 FPS caps | **In development.** Speed, effects, audio and physics can drift. [Timing notes](docs/jojo/native-120-findings.md) |
 | Recolor previews | Approximate, sampled from the installed costume textures |
-| Multiplayer | Stable is single-player. The separate Party preview supports two PCs. |
+| Multiplayer | Two-player Party preview. Combat and result sync are experimental. |
 
 ## Troubleshooting
 

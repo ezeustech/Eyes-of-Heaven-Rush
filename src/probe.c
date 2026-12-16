@@ -1340,10 +1340,14 @@ static void rush_camera_install(void) {
 unknown:
     puts("Rush view: unsupported layout, keeping original camera");
 }
+static uint64_t rush_power_ms(void){
+    if(od_in_fight(rot_pair_sending()))return od_clock_ms(od_seen && od_role()==2 ? od_seen : od_steps,rush_stop_hz);
+    return rush_now_ms();
+}
 static int rush_locked(RushLock *lock, unsigned id) {
     if (lock->active) return 1;
     if (!lock->until_ms) return 0;
-    uint64_t now=rush_now_ms();
+    uint64_t now=rush_power_ms();
     if (now<lock->until_ms) return 1;
     printf("Rush cooldown: player %u ready at %" PRIu64 " ms\n",id,now);
     lock->until_ms=0;
@@ -1352,7 +1356,7 @@ static int rush_locked(RushLock *lock, unsigned id) {
 
 static void rush_start_cooldown(RushLock *lock, unsigned id) {
     lock->active=0;
-    uint64_t now=rush_now_ms();
+    uint64_t now=rush_power_ms();
     lock->until_ms=now+15000;
     printf("Rush cooldown: player %u ended at %" PRIu64 " ms, ready at %" PRIu64 " ms\n",id,now,lock->until_ms);
 }
@@ -1560,15 +1564,19 @@ static void rush_echo_install(void) {
 }
 
 static unsigned rush_r1_seen, rush_erased;
+static OdTriggers rush_pair_r1;
 static void rush_counter_reset(void) {
     rush_r1_seen=runtime_pad_r1_presses();
+    rush_pair_r1=(OdTriggers){0};
     rush_erased=0;
 }
 static void __attribute__((ms_abi)) rush_counter_tick(uint64_t manager,uint64_t unused,
         uint64_t base,uint64_t r14,uint64_t *regs) {
     (void)unused;(void)r14;(void)regs;
     unsigned seq=runtime_pad_r1_presses();
-    int press=seq!=rush_r1_seen;
+    unsigned serial=rot_pair_sending();
+    unsigned presses=serial ? (od_in_fight(serial) ? od_press_r1(&rush_pair_r1,&od_step,serial) : 0) :
+                              (unsigned)(seq!=rush_r1_seen);
     rush_r1_seen=seq;
     unsigned *active=(unsigned*)(manager+0x48), *frozen=(unsigned*)(manager+0x58);
     RushFighterFn fighter=(RushFighterFn)(base+0x8a6470);
@@ -1578,7 +1586,7 @@ static void __attribute__((ms_abi)) rush_counter_tick(uint64_t manager,uint64_t 
     }
     for (unsigned id=0;id<4;id++) {
         unsigned bit=1u<<id;
-        int request=press && id==0;
+        int request=(presses & (1u<<id))!=0;
         if (active[id] || (!frozen[id] && !(rush_erased&bit))) continue;
         uintptr_t pl=fighter(id);
         if (!pl) continue;

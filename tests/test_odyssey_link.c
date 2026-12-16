@@ -19,6 +19,7 @@ int main(void) {
     assert(!od_receive_phase(OD_STEPS,&actual,sizeof actual,ready));
     *seq=3;
     memcpy(rx+OD_RESUME,&ready,sizeof ready);
+    memcpy(rx+OD_BATTLE,&ready,sizeof ready);
     value=1;
     memcpy(rx+OD_STEPS,&value,sizeof value);
     assert(od_receive(OD_STEPS,&actual,sizeof actual) && actual==316);
@@ -26,7 +27,13 @@ int main(void) {
     *seq=4;
     assert(od_receive_phase(OD_STEPS,&actual,sizeof actual,ready) && actual==1);
     assert(!od_receive_phase(OD_STEPS,&actual,sizeof actual,2));
-    od_last-=601;
+    od_last-=1200;
+    assert(od_receive(OD_BATTLE,&actual,sizeof actual) && actual==ready);
+    assert(!od_receive(OD_INPUT,&actual,sizeof actual));
+    assert(!od_receive(OD_PROGRESS,&actual,sizeof actual));
+    assert(!od_receive(OD_STEPS,&actual,sizeof actual));
+    od_last-=2400;
+    assert(!od_receive(OD_BATTLE,&actual,sizeof actual));
     assert(!od_receive(OD_STEPS,&actual,sizeof actual));
     assert(!od_receive(OD_FRAME-1,&actual,sizeof actual));
     *seq=6;

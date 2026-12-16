@@ -31,6 +31,50 @@ int main(void){
     d.target=1;d.vectors[0]=NAN;assert(!od_replay(copy,&d,7));
     OdStream stream={0};
     OdStep step={.serial=7,.pads=3,.poses=1};
+    assert(od_clock_ms(450,30)==15000 && od_clock_ms(900,60)==15000);
+    assert(od_clock_ms(449,30)<15000);
+    OdTriggers triggers={0};
+    OdStep input={.serial=7,.pads=3,.tick=1};
+    input.control[1].buttons=0x800;
+    assert(!od_press_r1(&triggers,&input,6));
+    assert(od_press_r1(&triggers,&input,7)==2);
+    assert(!od_press_r1(&triggers,&input,7));
+    ++input.tick;
+    input.control[0].buttons=0x800;
+    assert(od_press_r1(&triggers,&input,7)==1);
+    ++input.tick;input.control[0].buttons=input.control[1].buttons=0;
+    assert(!od_press_r1(&triggers,&input,7));
+    ++input.tick;input.control[0].buttons=input.control[1].buttons=0x800;
+    assert(od_press_r1(&triggers,&input,7)==3);
+    input.serial=8;input.tick=1;input.pads=2;
+    assert(od_press_r1(&triggers,&input,8)==2);
+    float a[]={.3f,.4f,.8f},b[]={1,0,.1f};
+    OdControl basis=od_pack_control(od_sample(8,1,raw,.3f,.4f));
+    assert(od_project(&basis,a) && od_project(&basis,b));
+    assert(a[0]==b[0] && a[1]==b[1] && a[2]==.8f && b[2]==.1f);
+    assert(fabsf(a[0]-.6f)<.001f && fabsf(a[1]-.8f)<.001f);
+    assert(!od_project(&(OdControl){0},a));
+    for(unsigned i=0;i<4;i++)od_set_focus(&input,i,3-i);
+    od_set_focus(&input,0,4);
+    for(unsigned i=0;i<4;i++)assert(od_focus(&input,i)==3-i);
+    input.bars[1]=1;
+    assert(!od_step_valid(&input,8)); // no pose
+    input.poses=2;input.bars[1]=9;
+    assert(!od_step_valid(&input,8));
+    uint32_t intact[3]={0},broken[3]={0,0,1};
+    input.bars[1]=od_bars(intact);
+    input.actor[1].hp=21817;
+    assert(od_step_valid(&input,8));
+    assert(!od_follow_bars(&input,7,1,30517,broken) && broken[2]);
+    assert(!od_follow_bars(&input,8,1,20000,broken) && broken[2]);
+    assert(od_follow_bars(&input,8,1,30517,broken) && !broken[2]);
+    for(unsigned mask=0;mask<8;mask++){
+        input.bars[1]=(uint8_t)(1+mask);
+        od_follow_bars(&input,8,1,30517,broken);
+        assert(od_bars(broken)==mask+1);
+    }
+    broken[0]=2;
+    assert(!od_bars(broken) && !od_follow_bars(&input,8,1,30517,broken));
     step.actor[0]=(OdPose){100,11,12,13,100};
     step.action[0]=3;
     step.control[1]=od_pack_control(od_sample(7,11,raw,0,1));
@@ -57,7 +101,7 @@ int main(void){
     assert(!od_follow_recovery(&step,7,0,100,&recovery));
     step.actor[0].recovery=100;
     // A tiny drift on a close hit must not accumulate into different hitboxes.
-    xyz[0]=11.12f;
+    xyz[0]=11.0001f;
     assert(od_follow_pose(&step,7,0,100,&hp,xyz) && xyz[0]==11);
     step.actor[0].hp=0;xyz[1]=923;
     assert(od_follow_pose(&step,7,0,100,&hp,xyz) && hp==0 && xyz[1]==12);

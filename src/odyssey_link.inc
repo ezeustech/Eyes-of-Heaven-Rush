@@ -55,7 +55,11 @@ int od_receive_phase(unsigned offset,void *data,size_t length,unsigned required)
     }
     unsigned resume;
     memcpy(&resume,od_rx+OD_RESUME,sizeof resume);
-    int ok=od_serial && GetTickCount64()-od_last<600 && (!required || resume==required);
+    // A brief transport pause must not hand P2 to the AI or let the host
+    // outrun the three-step buffer. Extend only the seat lease. Commands,
+    // acknowledgements and all menu descriptors keep their short expiry.
+    unsigned expiry=offset==OD_BATTLE && length==sizeof(unsigned)?3500:600;
+    int ok=od_serial && GetTickCount64()-od_last<expiry && (!required || resume==required);
     if(ok)memcpy(data,od_rx+offset,length);
     ReleaseSRWLockExclusive(&od_lock);
     return ok;

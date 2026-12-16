@@ -12,11 +12,11 @@ static struct {
 #include "odyssey_sync.h"
 static _Thread_local unsigned od_cpu_id;
 static _Thread_local uintptr_t od_cpu_query;
-static unsigned od_keys[2],od_alive[2],od_key_round[2];
+static unsigned od_keys[4],od_alive[4],od_key_round[4];
 static int od_visible(unsigned slot);
 static int od_available(uintptr_t base,uintptr_t query,unsigned serial,unsigned slot){
     typedef int (__attribute__((sysv_abi)) *Check)(uintptr_t,unsigned);
-    return slot<2 && od_key_round[slot]==serial && od_alive[slot] && od_visible(slot) &&
+    return slot<4 && od_key_round[slot]==serial && od_alive[slot] && od_visible(slot) &&
            od_keys[slot]!=UINT32_MAX && ((Check)(base+0x3a5290))(query,od_keys[slot]);
 }
 _Static_assert(sizeof(OdStream)<=OD_FRAME-OD_STEPS,"party step layout");
@@ -55,7 +55,14 @@ int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *po
         printf("Pair check %u %u act %x/%x hp %.0f/%.0f error %.2f\n",od_step.tick,id,
             action,od_step.action[id],*hp,s->hp,sqrtf(dx*dx+dy*dy+dz*dz));
     }
-    return od_follow_pose(&od_step,serial,id,maximum,hp,pos);
+    int applied=od_follow_pose(&od_step,serial,id,maximum,hp,pos);
+    if(od_partner.trace && (od_step.poses&(1u<<id))){
+        const OdPose *s=&od_step.actor[id];
+        if(!applied || *hp!=s->hp || (od_step.tick>10 &&
+            (pos[0]!=s->x || pos[1]!=s->y || pos[2]!=s->z)))
+            printf("Pair residual %u %u applied %d life %.2f/%.2f\n",od_step.tick,id,applied,*hp,s->hp);
+    }
+    return applied;
 }
 
 static void od_recovery_tick(unsigned id,uintptr_t life){
@@ -65,8 +72,40 @@ static void od_recovery_tick(unsigned id,uintptr_t life){
     if(od_role()==1){
         if(*target>=0 && *target<=maximum)od_step.actor[id].recovery=*target;
     }else if(od_fresh)od_follow_recovery(&od_step,od_round,id,maximum,target);
+    if(*(unsigned*)(life+0x80))return; // scalar health, no bar transitions
+    uintptr_t start=*(uintptr_t*)(life+0xb8),end=*(uintptr_t*)(life+0xc0);
+    if(!start || start%4 || end<=start || end-start!=3*sizeof(uint32_t))return;
+    uint32_t *flags=(uint32_t*)start;
+    if(od_role()==1)od_step.bars[id]=od_bars(flags);
+    else if(od_fresh && od_follow_bars(&od_step,od_round,id,maximum,flags) && od_partner.trace)
+        printf("Pair bars %u %u synced %u\n",od_step.tick,id,od_step.bars[id]);
 }
 
+// Resolve only known, live local fighters. Never put game pointers or native
+// object IDs on the link. AI decisions can update these locks later in the pass.
+static void od_match_target(uintptr_t base,unsigned serial,unsigned id,uintptr_t q){
+    if(!q || id>=4 || !serial || od_step.serial!=serial || od_intro!=3)return;
+    unsigned *key=(unsigned*)(q+0xa0),*active=(unsigned*)(q+0xac);
+    unsigned first=id<2?2:0;
+    unsigned found=0;
+    for(unsigned i=first;i<first+2;++i)
+        if(od_key_round[i]==serial && od_keys[i]!=UINT32_MAX && od_keys[i]==*key)found=2+i-first;
+    if(od_role()==1){
+        od_set_focus(&od_step,id,*active?found:1);
+        return;
+    }
+    if(!od_fresh)return;
+    unsigned want=od_focus(&od_step,id);
+    if(want==1){
+        if(found)*active=0;
+        return;
+    }
+    if(want<2 || want>3 || (*active && !found) || (want==found && *active))return;
+    unsigned dest=first+want-2;
+    if(od_available(base,q,serial,dest)){
+        *key=od_keys[dest];*active=1;
+    }
+}
 static void __attribute__((ms_abi)) od_cpu_commands(uint64_t a,uint64_t b,
         uint64_t base,uint64_t c,uint64_t *regs) {
     (void)a;(void)b;(void)c;
@@ -98,13 +137,13 @@ static void __attribute__((ms_abi)) od_cpu_commands(uint64_t a,uint64_t b,
                d.flags[0],d.flags[1],d.flags[2],d.flags[3],d.vectors[0],d.vectors[1]);
     }
 }
-// Let the native camera solver calculate the actual view basis. Substitute
-// the sender's horizontal basis only for the remote movement calculation.
-static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
-        uint64_t base,uint64_t c,uint64_t *regs) {
-    (void)c;
+// The controller has separate view queries for locomotion and directional
+// actions. Resolve both from one movement basis per player per host tick.
+// These callbacks never write to the actual viewer or camera.
+static unsigned od_basis_set;
+static void od_basis(uint64_t ctrl,uint64_t out,uint64_t addr,uint64_t *regs){
     typedef int (__attribute__((sysv_abi)) *Basis)(uintptr_t,uintptr_t);
-    regs[7]=(unsigned)((Basis)(base+0x7f2670))(ctrl,out);
+    regs[7]=(unsigned)((Basis)addr)(ctrl,out);
     if(!regs[7] || !od_round || !rot_pair_sending())return;
     uintptr_t owner=*(uintptr_t*)(ctrl+0x18);
     if(!owner || *(unsigned*)(owner+0x100))return;
@@ -116,20 +155,21 @@ static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
     }
     if(od_step.serial!=od_round || !(od_step.pads&(1u<<id)))return;
     OdControl *pad=&od_step.control[id];
-    if(od_role()==1 && id==0){
+    if(od_role()==1 && !(od_basis_set&(1u<<id)) && (id==0 || (!pad->x && !pad->y))){
         OdSample s=od_sample(od_round,od_step.tick,(OdysseyPartner){0},v[0],v[1]);
         pad->x=s.x;pad->y=s.y;
-    }else{
-        float x=pad->x/32766.f,y=pad->y/32766.f;
-        float len=sqrtf(v[0]*v[0]+v[1]*v[1]);
-        if(x*x+y*y>.99f && x*x+y*y<1.01f && len>.01f && len<2){
-            v[0]=x*len;v[1]=y*len;
-        }else if(od_role()==1){
-            // Save the actual fallback basis used by the host for the first step.
-            OdSample s=od_sample(od_round,od_step.tick,(OdysseyPartner){0},v[0],v[1]);
-            pad->x=s.x;pad->y=s.y;
-        }
     }
+    if(od_project(pad,v))od_basis_set|=1u<<id;
+}
+static void __attribute__((ms_abi)) od_view_basis(uint64_t ctrl,uint64_t out,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)c;
+    od_basis(ctrl,out,base+0x7f2670,regs);
+}
+static void __attribute__((ms_abi)) od_action_basis(uint64_t ctrl,uint64_t out,
+        uint64_t base,uint64_t c,uint64_t *regs){
+    (void)c;
+    od_basis(ctrl,out,base+0x7f3ec0,regs);
 }
 static void od_send_controls(unsigned serial) {
     OdysseyPartner pad;
@@ -181,6 +221,7 @@ static void od_pace_host(unsigned serial,unsigned tick){
     }
 }
 static void od_begin_step(unsigned serial){
+    od_basis_set=0;
     od_fresh=0;
     // Native character intros run for a random number of controller
     // passes. Life updates stop for the cinematic. Resume on the first
@@ -238,9 +279,10 @@ static void od_begin_step(unsigned serial){
         return;
     }
     od_send_controls(serial);
-    // A small bounded wait prevents the guest running one command twice
-    // at packet boundaries. Stop blocking if the sender goes quiet.
-    unsigned budget=!od_steps?3200:od_wait_misses>=2?0:od_intro==3?650:72;
+    // Give an established battle a chance to resume through a short stall.
+    // A cleared round ends the wait immediately. Avoid repeating long
+    // waits if the host has stopped sending steps at the score screen.
+    unsigned budget=!od_steps?3200:od_wait_misses>=2?0:od_intro==3?3400:72;
     ++od_steps;
     uint64_t end=GetTickCount64()+budget;
     for(;;){
@@ -320,7 +362,7 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
     }
     od_cpu_id=owner?*(unsigned*)(owner+0x104):0;
     od_cpu_query=owner?*(uintptr_t*)(owner+0x608):0;
-    if(owner && od_cpu_id<2 && rot_pair_sending()){
+    if(owner && od_cpu_id<4 && !*(unsigned*)(owner+0x100) && rot_pair_sending()){
         unsigned idx=*(unsigned*)(owner+0xb0);
         uintptr_t pl=idx<12?*(uintptr_t*)(owner+0x50+8*idx):0;
         uintptr_t life=*(uintptr_t*)(owner+0x358);
@@ -340,6 +382,7 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
         od_partner.input=(OdysseyFighterInput){0};
     }
     if(serial && !id)od_begin_step(serial);
+    od_match_target(base,serial,id,od_cpu_query);
     if (id>1 || (!id && od_role()!=2 && !serial)) return;
     uintptr_t ctrl=*(uintptr_t*)(owner+0xe8);
     if (!ctrl) return;
@@ -354,7 +397,6 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
             od_step.control[1]=od_pack_control(od_sample(serial,od_step.tick,p,
                  od_remote.x/32766.f,od_remote.y/32766.f));
             od_step.pads|=2;
-            od_step.consumed=od_remote.tick;
         }
     }
     if (!id) {
@@ -438,6 +480,18 @@ static void odyssey_controls_install(uint64_t size) {
         puts("Odyssey: guest viewer ready");
     if(od_role() && !memcmp(image+0x7f25a9,"\xe8\xc2\x00\x00\x00",5))
         callback_thunk_to(image+0x7f25a9,0,(const void*)od_view_basis,image+0x7f25ae);
+    if(od_role()){
+        static const unsigned calls[]={0x7f1634,0x7f3fdb,0x7f406b,0x7f410b,0x7f41ab};
+        unsigned installed=0;
+        for(unsigned i=0;i<sizeof calls/sizeof *calls;++i){
+            unsigned char *site=image+calls[i];
+            int32_t rel;
+            memcpy(&rel,site+1,sizeof rel);
+            if(*site==0xe8 && (int64_t)calls[i]+5+rel==0x7f3ec0 &&
+               callback_thunk_to(site,0,(const void*)od_action_basis,site+5))++installed;
+        }
+        if(od_partner.trace)printf("Pair direction queries %u/5\n",installed);
+    }
     if(od_role() && !memcmp(image+0x4ff4d3,"\x48\x8b\x03\x48\x89\xdf",6))
         callback_thunk(image+0x4ff4d3,6,(const void*)od_cpu_commands);
     puts("Odyssey: partner input ready");

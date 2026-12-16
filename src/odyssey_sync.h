@@ -79,19 +79,76 @@ typedef struct {
 typedef struct { uint32_t flags[4]; float vectors[9]; uint32_t target; } OdIntent;
 typedef struct { float hp,x,y,z,recovery; } OdPose;
 typedef struct {
-    uint32_t serial,tick,consumed;
-    uint8_t poses,cpus,pads,reserved;
+    uint32_t serial,tick;
+    uint8_t bars[4];
+    uint8_t poses,cpus,pads,focus;
     OdControl control[2];
     OdIntent cpu[2];
     OdPose actor[4];
     uint16_t action[4]; // Diagnostic only. Never inject an action into the native state machine.
 } OdStep;
 typedef struct { OdStep step[3]; } OdStream;
+// Store a two-bit opponent selection for each fighter in the existing byte.
+// 0 unknown, 1 unlocked, 2/3 opposing team's first/second slot.
+static inline void od_set_focus(OdStep *s,unsigned id,unsigned focus){
+    if(id>=4 || focus>3)return;
+    unsigned shift=2*id;
+    s->focus=(uint8_t)((s->focus&~(3u<<shift))|(focus<<shift));
+}
+static inline unsigned od_focus(const OdStep *s,unsigned id){
+    return id<4 ? (s->focus>>(2*id))&3u : 0;
+}
+// CUSA04909 clamps HP to the remaining bars after the life callback.
+// Send the three broken-bar flags separately from HP. Zero means absent.
+static inline uint8_t od_bars(const uint32_t *flags){
+    if(!flags || flags[0]>1 || flags[1]>1 || flags[2]>1)return 0;
+    return (uint8_t)(1+flags[0]+2*flags[1]+4*flags[2]);
+}
+static inline int od_follow_bars(const OdStep *s,unsigned serial,unsigned id,
+                                 float maximum,uint32_t *flags){
+    if(!serial || s->serial!=serial || !s->tick || id>=4 ||
+       !(s->poses&(1u<<id)) || !od_bars(flags) ||
+       !(s->actor[id].hp>=0 && s->actor[id].hp<=maximum))return 0;
+    unsigned packed=s->bars[id];
+    if(!packed || packed>8 || packed==od_bars(flags))return 0;
+    for(unsigned i=0;i<3;i++)flags[i]=((packed-1)>>i)&1u;
+    return 1;
+}
+// One time base for combat powers. Frame matching is independent of
+// packet delay, display rate, and how long either introduction took.
+typedef struct { uint32_t serial,tick; unsigned held; } OdTriggers;
+static inline unsigned od_press_r1(OdTriggers *before,const OdStep *s,unsigned serial){
+    if(!serial || s->serial!=serial || !s->tick)return 0;
+    if(before->serial!=serial)*before=(OdTriggers){.serial=serial};
+    if(before->tick>=s->tick)return 0;
+    unsigned held=0;
+    for(unsigned i=0;i<2;i++){
+        if((s->pads&(1u<<i)) && (s->control[i].buttons&0x800))held|=1u<<i;
+    }
+    unsigned pressed=held & ~before->held;
+    before->held=held;
+    before->tick=s->tick;
+    return pressed;
+}
+static inline uint64_t od_clock_ms(uint32_t tick,unsigned hz){
+    return (uint64_t)tick*1000/(hz?hz:30);
+}
+
 static inline OdControl od_pack_control(OdSample s){
     return (OdControl){s.buttons,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,s.x,s.y};
 }
 static inline OdysseyPartner od_unpack_control(OdControl s){
     return (OdysseyPartner){s.buttons&0xfff6,s.lx,s.ly,s.rx,s.ry,s.l2,s.r2,1};
+}
+// Both simulations use exactly the same normalized stick projection.
+// Preserve the native camera itself, including pitch.
+static inline int od_project(const OdControl *pad,float *v){
+    float x=pad->x/32766.f,y=pad->y/32766.f;
+    float r=x*x+y*y;
+    if(!(r>.99f && r<1.01f))return 0;
+    float scale=1.f/sqrtf(r);
+    v[0]=x*scale;v[1]=y*scale;
+    return 1;
 }
 static inline void od_record_cpu(OdStep *step,unsigned i,const uint32_t *raw,unsigned target){
     if(i>=2)return;
@@ -111,8 +168,9 @@ static inline int od_apply_cpu(const OdStep *step,unsigned i,unsigned serial,uin
     return od_replay(raw,&d,serial);
 }
 static inline int od_step_valid(const OdStep *s,unsigned serial){
-    if(!serial || s->serial!=serial || !s->tick || s->reserved ||
+    if(!serial || s->serial!=serial || !s->tick ||
        s->poses>15 || s->cpus>3 || s->pads>3)return 0;
+    for(unsigned i=0;i<4;i++)if(s->bars[i]>8 || (s->bars[i] && !(s->poses&(1u<<i))))return 0;
     for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){
         const OdPose *p=&s->actor[i];
         if(!(p->hp>=0 && p->hp<=1.e9f && p->recovery>=0 && p->recovery<=1.e9f && fabsf(p->x)<50000 &&
@@ -166,7 +224,7 @@ static inline int od_follow_pose(const OdStep *s,unsigned serial,unsigned id,flo
     if(s->tick>10){
         float dx=p->x-pos[0],dy=p->y-pos[1],dz=p->z-pos[2];
         float d2=dx*dx+dy*dy+dz*dz;
-        if(d2>.0025f && d2<16000000.f){
+        if(d2>0.f && d2<16000000.f){
             pos[0]=p->x;pos[1]=p->y;pos[2]=p->z;
         }
     }

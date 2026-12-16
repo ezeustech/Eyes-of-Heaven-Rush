@@ -84,7 +84,18 @@ def compare(host, guest):
     a, b = decisions(h), decisions(g)
     shared = a.keys() & b.keys()
     authority = authority_detail(h, g)
+    # A successful correction proves delivery, not matching simulation.
+    # A pair of older logs with neither side tracing damage is inconclusive.
     errors = {
+        "wrong_round_results": sum(serial != ready[0] for text in (h, g)
+                                   for serial in re.findall(r"Authority (?:host|applied) (\d+) ", text)),
+        "damage_without_local_contact": sum(n for path, n in authority["paths"].items()
+                                             if path != "contact"),
+        "suppressed_local_calls": authority["suppressed"],
+        "power_gate_overrides": authority["lock_overrides"],
+        "heading_repairs": g.count("Pair heading "),
+        "bar_repairs": g.count("Pair bars"),
+        "duplicate_samples": len(checks) - len({(row[0], row[1]) for row in checks}),
         "host_damage_errors": sum(authority[k] for k in
                                   ("missing", "unexpected", "different", "duplicates", "warnings")),
         "actions": sum(z[2] != z[3] for z in checks),
@@ -102,7 +113,8 @@ def compare(host, guest):
                  for s in (h, g)]
     complete = bool(ready[0] and ready[0] == ready[1] and grades[0] and grades[1]
                     and all(x[0] == ready[0] for x in grades)
-                    and tallies[0] and tallies[1] and shared and checks and clocks)
+                    and tallies[0] and tallies[1] and shared and checks and clocks
+                    and authority["host_steps"] and authority["applied_steps"])
     matched = (complete and not any(errors.values()) and grades[0] == grades[1]
                and tallies[0] == tallies[1] and cooldowns[0] == cooldowns[1]
                and tallies[0][0] == grades[0][1])
@@ -113,15 +125,34 @@ def compare(host, guest):
                 complete=complete, matched_at_logged_precision=matched)
 
 
+def audit_run(h, g):
+    results = [compare(x, y) for x, y in zip(h, g)]
+    consistent = bool(results and len(h) == len(g))
+    previous = None
+    for report in results:
+        if not report["complete"]:
+            consistent = False
+            previous = None
+            continue
+        serial = int(report["rounds"][0])
+        points, tally = map(int, report["tallies"][0])
+        if previous and (serial != previous[0] + 1 or previous[1] + points != tally):
+            consistent = False
+        previous = serial, tally
+    return dict(host_rounds=len(h), guest_rounds=len(g), reports=results,
+                continuous_host_run=consistent,
+                passed=consistent and all(x["matched_at_logged_precision"] for x in results))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", type=Path)
     parser.add_argument("guest", type=Path)
     args = parser.parse_args()
     h, g = rounds(args.host), rounds(args.guest)
-    results = [compare(x, y) for x, y in zip(h, g)]
-    print(json.dumps(dict(host_rounds=len(h), guest_rounds=len(g), reports=results), indent=2))
-    if not results or len(h) != len(g) or not all(x["matched_at_logged_precision"] for x in results):
+    result = audit_run(h, g)
+    print(json.dumps(result, indent=2))
+    if not result["passed"]:
         raise SystemExit(1)
 
 

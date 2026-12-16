@@ -1,6 +1,6 @@
 import unittest
 
-from audit_odyssey_trace import compare
+from audit_odyssey_trace import audit_run, compare
 
 
 class TraceTests(unittest.TestCase):
@@ -12,8 +12,38 @@ Odyssey: grade 1, local points 600, outcome 1
 Odyssey: score 600, run 600
 """
 
+    host = sample.replace("Pair clock", "Authority host 1 1 1 1 300.000 300.000 1 0\nPair clock")
+    guest = sample.replace("Pair clock", "Authority applied 1 1 1 1 300.000 300.000 contact 1 0\nPair clock")
+
     def test_matching(self):
-        self.assertTrue(compare(self.sample, self.sample)["matched_at_logged_precision"])
+        self.assertTrue(compare(self.host, self.guest)["matched_at_logged_precision"])
+        self.assertFalse(compare(self.sample, self.sample)["complete"])
+        self.assertFalse(compare(self.host.replace("host 1 1 1 1", "host 2 1 1 1"),
+                                 self.guest.replace("applied 1 ", "applied 2 "))["matched_at_logged_precision"])
+
+    def test_correction_is_not_a_clean_run(self):
+        for a, b in [("contact", "late"), ("contact", "early"),
+                     ("Pair clock", "Authority suppressed 1 1 1\nPair clock"),
+                     ("Pair clock", "Authority lock 1 1 1 0/1\nPair clock"),
+                     ("Pair clock", "Pair heading 1 1 0/1\nPair clock"),
+                     ("Pair clock", "Pair bars 1 1\nPair clock"),
+                     ("Pair clock", "Pair check 1 1 act 42/42 hp 300/300 error 0.00\nPair clock")]:
+            with self.subTest(b=b):
+                r = compare(self.host, self.guest.replace(a, b))
+                self.assertTrue(r["complete"])
+                self.assertEqual(r["authority"]["agreed"], 1)
+                self.assertFalse(r["matched_at_logged_precision"])
+
+    def test_consecutive_tallies(self):
+        def second(s, total=1200):
+            return (s.replace("1, ready", "2, ready").replace("grade 1,", "grade 2,")
+                    .replace("host 1 1 1 1", "host 2 1 1 1").replace("applied 1 ", "applied 2 ")
+                    .replace("run 600", f"run {total}"))
+        self.assertTrue(audit_run([self.host, second(self.host)], [self.guest, second(self.guest)])["passed"])
+        self.assertFalse(audit_run([self.host, second(self.host, 600)],
+                                   [self.guest, second(self.guest, 600)])["passed"])
+        self.assertFalse(audit_run([self.host, self.host], [self.guest, self.guest])["passed"])
+        self.assertFalse(audit_run([self.host, self.host], [self.guest])["passed"])
 
     def test_mismatching(self):
         for a, b in [("42/42", "1/42"), ("300/300", "301/300"), ("0.00\n", "0.01\n"),
@@ -21,7 +51,7 @@ Odyssey: score 600, run 600
                      ("gaps 0", "gaps 1"), ("run 600", "run 900"), ("ready", "timeout"),
                      ("1, ready", "2, ready"), ("outcome 1", "outcome 0")]:
             with self.subTest(a=a):
-                report = compare(self.sample, self.sample.replace(a, b))
+                report = compare(self.host, self.guest.replace(a, b))
                 self.assertFalse(report["matched_at_logged_precision"])
 
     def test_drift_by_fighter(self):

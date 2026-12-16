@@ -13,7 +13,7 @@ static int od_attach(void) {
     if (strncmp(name,"Local\\RushParty-",16) || strlen(name)!=48) return 0;
     HANDLE h=OpenFileMappingA(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,name);
     if(!h)return 0;
-    od_map=(unsigned char*)MapViewOfFile(h,FILE_MAP_READ|FILE_MAP_WRITE,0,0,2048);
+    od_map=(unsigned char*)MapViewOfFile(h,FILE_MAP_READ|FILE_MAP_WRITE,0,0,OD_MAP_SIZE);
     CloseHandle(h);
     if(!od_map)return 0;
     od_network_role=getenv("BB_ODYSSEY_GUEST")?2:1;

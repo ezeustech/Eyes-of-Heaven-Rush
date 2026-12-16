@@ -65,6 +65,130 @@ int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *po
     return applied;
 }
 
+/* CUSA04909 1.00. The three fighter damage paths tail-call the same life
+ * method. Let the host resolve shields, nonlethal hits, recovery and KO
+ * first. The guest must not turn a speculative contact into a local KO.
+ * The wire carries only numbers, never an owner, pointer or function ID. */
+static OdLedger od_ledger;
+typedef unsigned (__attribute__((sysv_abi)) *OdDamageFn)(uintptr_t,float,float,unsigned,unsigned);
+static unsigned od_life_slot(uintptr_t base,uintptr_t life){
+    if(!life || *(uintptr_t*)life!=base+0x1f5ca00)return 4;
+    uintptr_t owner=*(uintptr_t*)(life+0x78);
+    // +0x100 is the team, not a disabled flag. Both sides share the
+    // life method. Validate membership by the owner's active life pointer.
+    if(!owner || *(uintptr_t*)(owner+0x358)!=life)return 4;
+    return *(unsigned*)(owner+0x104);
+}
+static uint32_t *od_bar_flags(uintptr_t life){
+    if(*(unsigned*)(life+0x80))return NULL;
+    uintptr_t start=*(uintptr_t*)(life+0xb8),end=*(uintptr_t*)(life+0xc0);
+    if(!start || start%4 || end<=start || end-start!=3*sizeof(uint32_t))return NULL;
+    return (uint32_t*)start;
+}
+static int od_authority(void){
+    return od_role() && od_intro==3 && od_round && rot_pair_sending()==od_round;
+}
+static int od_host_lock(unsigned id,int local){
+    if(id>=4 || !od_authority() || od_role()!=2 || !od_fresh ||
+       od_step.serial!=od_round)return local;
+    int locked=od_step.combat.cooldown[id]!=0;
+    if(od_partner.trace && locked!=!!local)
+        printf("Authority lock %u %u %u %d/%d\n",od_round,od_step.tick,id,!!local,locked);
+    return locked;
+}
+static void od_store_life(uintptr_t life,unsigned id,const char *source){
+    const OdCombat *c=&od_step.combat;
+    float *hp=(float*)(life+0x18),*recovery=(float*)(life+0x8c);
+    *hp=c->hp[id];*recovery=c->recovery[id];
+    uint32_t *bars=od_bar_flags(life);
+    unsigned pack=c->status[id]>>4;
+    if(pack && od_bars(bars)){
+        for(unsigned i=0;i<3;i++)bars[i]=((pack-1)>>i)&1;
+    }
+    if(od_partner.trace)
+        printf("Authority applied %u %u %u %u %.3f %.3f %s %u %u\n",od_step.serial,od_step.tick,id,
+               c->contacts[id],*hp,*recovery,source,od_bars(bars),!!(c->status[id]&OD_KO));
+}
+// No local contact was reported. Complete the authoritative transaction
+// before the next life callback or the next controller pass, whichever
+// comes first. Never repeat it after a retransmission.
+static void od_before_life(unsigned id,uintptr_t life){
+    if(!od_fresh || !od_authority() || id>=4 || od_role()!=2 ||
+       od_life_slot((uintptr_t)image,life)!=id)return;
+    if(od_claim_hit(&od_ledger,&od_step,id,*(float*)(life+0x1c),0))
+        od_store_life(life,id,"early");
+    od_ledger.life|=1u<<id;
+}
+static void od_close_step(void){
+    if(!od_fresh || !od_authority() || od_role()!=2 || od_step.serial!=od_round)return;
+    typedef uintptr_t (__attribute__((sysv_abi)) *Fighter)(unsigned);
+    for(unsigned id=0;id<4;id++){
+        if(!od_step.combat.contacts[id] || (od_ledger.applied&(1u<<id)))continue;
+        uintptr_t pl=((Fighter)(image+0x8a6470))(id);
+        uintptr_t owner=pl?*(uintptr_t*)(pl+0x6140):0;
+        uintptr_t life=owner?*(uintptr_t*)(owner+0x358):0;
+        if(od_life_slot((uintptr_t)image,life)==id &&
+           od_claim_hit(&od_ledger,&od_step,id,*(float*)(life+0x1c),1))
+            od_store_life(life,id,"late");
+        else if(od_partner.trace)printf("Authority missing %u %u %u\n",od_round,od_step.tick,id);
+    }
+}
+static void __attribute__((ms_abi)) od_damage(uint64_t life,uint64_t nonlethal,
+        uint64_t base,uint64_t unused,uint64_t *regs){
+    (void)unused;
+    OdDamageFn damage=(OdDamageFn)(base+0x51a160);
+    float amount=*runtime_callback_xmm(regs,0),ratio=*runtime_callback_xmm(regs,1);
+    unsigned force=(unsigned)regs[5];
+    unsigned id=od_authority()?od_life_slot(base,life):4;
+    if(id>=4){
+        regs[7]=damage(life,amount,ratio,(unsigned)nonlethal,force);
+        return;
+    }
+    OdCombat *c=&od_step.combat;
+    float maximum=*(float*)(life+0x1c);
+    if(od_role()==1){
+        unsigned ko=damage(life,amount,ratio,(unsigned)nonlethal,force);
+        regs[7]=ko;
+        if(od_step.serial!=od_round || !od_step.tick)return;
+        float hp=*(float*)(life+0x18),recovery=*(float*)(life+0x8c);
+        if(!(hp>=0 && hp<=maximum))return;
+        if(!(recovery>=0 && recovery<=maximum))recovery=hp;
+        od_record_hit(c,id,hp,recovery,od_bars(od_bar_flags(life)),ko,od_step.poses&(1u<<id));
+        if(od_partner.trace)
+            printf("Authority host %u %u %u %u %.3f %.3f %u %u\n",od_round,od_step.tick,id,
+                   c->contacts[id],hp,recovery,c->status[id]>>4,!!(c->status[id]&OD_KO));
+        return;
+    }
+    regs[7]=0;
+    if(!od_fresh || !od_claim_hit(&od_ledger,&od_step,id,maximum,0)){
+        if(od_partner.trace)printf("Authority suppressed %u %u %u\n",od_round,od_step.tick,id);
+        return;
+    }
+    // Keep the local engine's linked meters on a matching native contact.
+    // Use only the guest's own call arguments, never invoke a remote payload.
+    damage(life,amount,ratio,(unsigned)nonlethal,force);
+    od_store_life(life,id,"contact");
+    regs[7]=!!(c->status[id]&OD_KO);
+}
+static int od_damage_install(void){
+    static const unsigned branches[]={0x20b418,0x3adc98,0x49a7a7};
+    if(image[0x51a2dc]!=0xc3 || memcmp(image+0x51a160,"\x55\x48\x89\xe5\x41\x57",6))return 0;
+    for(int i=0;i<3;i++){
+        int32_t rel;
+        memcpy(&rel,image+branches[i]+1,4);
+        if(image[branches[i]]!=0xe9 || (int64_t)branches[i]+5+rel!=0x51a160)return 0;
+    }
+    for(int i=0;i<3;i++){
+        if(callback_thunk_to(image+branches[i],0,(const void*)od_damage,image+0x51a2dc))continue;
+        for(int k=0;k<i;k++){
+            int32_t rel=(int32_t)(0x51a160-branches[k]-5);
+            memcpy(image+branches[k]+1,&rel,4);
+        }
+        return 0;
+    }
+    return 1;
+}
+
 static void od_recovery_tick(unsigned id,uintptr_t life){
     if(id>=4 || !od_round || od_step.serial!=od_round || !(od_step.poses&(1u<<id)))return;
     float *target=(float*)(life+0x8c);
@@ -72,10 +196,8 @@ static void od_recovery_tick(unsigned id,uintptr_t life){
     if(od_role()==1){
         if(*target>=0 && *target<=maximum)od_step.actor[id].recovery=*target;
     }else if(od_fresh)od_follow_recovery(&od_step,od_round,id,maximum,target);
-    if(*(unsigned*)(life+0x80))return; // scalar health, no bar transitions
-    uintptr_t start=*(uintptr_t*)(life+0xb8),end=*(uintptr_t*)(life+0xc0);
-    if(!start || start%4 || end<=start || end-start!=3*sizeof(uint32_t))return;
-    uint32_t *flags=(uint32_t*)start;
+    uint32_t *flags=od_bar_flags(life);
+    if(!flags)return;
     if(od_role()==1)od_step.bars[id]=od_bars(flags);
     else if(od_fresh && od_follow_bars(&od_step,od_round,id,maximum,flags) && od_partner.trace)
         printf("Pair bars %u %u synced %u\n",od_step.tick,id,od_step.bars[id]);
@@ -246,6 +368,8 @@ static void od_pace_host(unsigned serial,unsigned tick){
     }
 }
 static void od_begin_step(unsigned serial){
+    od_close_step();
+    od_ledger=(OdLedger){0};
     od_basis_set=0;
     od_fresh=0;
     // Native character intros run for a random number of controller
@@ -297,6 +421,9 @@ static void od_begin_step(unsigned serial){
         }
         ++od_steps;
         od_step=(OdStep){.serial=serial,.tick=od_steps};
+        if(od_intro==3)for(unsigned i=0;i<4;i++)
+            od_step.combat.cooldown[i]=od_cooldown(od_clock_ms(od_steps,rush_stop_hz),
+                                                   rush_locks[i].until_ms,rush_locks[i].active);
         OdysseyPartner p;
         runtime_odyssey_local(&p);
         od_step.control[0]=od_pack_control(od_sample(serial,od_steps,p,od_forward[0],od_forward[1]));
@@ -320,6 +447,7 @@ static void od_begin_step(unsigned serial){
                 OdProgress ack={serial,od_seen};
                 od_publish(OD_PROGRESS,&ack,sizeof ack);
                 od_step=*s;od_fresh=1;od_wait_misses=0;
+                od_ledger=(OdLedger){.serial=serial,.tick=s->tick};
                 break;
             }
         }
@@ -387,7 +515,7 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
     }
     od_cpu_id=owner?*(unsigned*)(owner+0x104):0;
     od_cpu_query=owner?*(uintptr_t*)(owner+0x608):0;
-    if(owner && od_cpu_id<4 && !*(unsigned*)(owner+0x100) && rot_pair_sending()){
+    if(owner && od_cpu_id<4 && rot_pair_sending()){
         unsigned idx=*(unsigned*)(owner+0xb0);
         uintptr_t pl=idx<12?*(uintptr_t*)(owner+0x50+8*idx):0;
         uintptr_t life=*(uintptr_t*)(owner+0x358);
@@ -395,7 +523,11 @@ static void __attribute__((ms_abi)) odyssey_unit_tick(uint64_t owner,uint64_t un
         od_keys[od_cpu_id]=pl?*(unsigned*)(pl+0x48):UINT32_MAX;
         od_key_round[od_cpu_id]=rot_pair_sending();
     }
-    if (!owner || *(unsigned*)(owner+0x100)!=0) return;
+    if(!owner)return;
+    if(*(unsigned*)(owner+0x100)!=0){
+        od_match_target(base,rot_pair_sending(),od_cpu_id,od_cpu_query);
+        return; // never change the enemy's controller type
+    }
     unsigned id=*(unsigned*)(owner+0x104);
     unsigned serial=rot_pair_sending();
     if(od_round!=serial){
@@ -494,6 +626,11 @@ static void odyssey_controls_install(uint64_t size) {
         puts("Odyssey: unsupported controller layout");
         return;
     }
+    if(od_role() && !od_damage_install()){
+        puts("Odyssey: unsupported life layout, party disabled");
+        return;
+    }
+    if(od_role())puts("Odyssey: host damage authority installed");
     if (!callback_thunk(image+0x8ac6f5,6,(const void*)odyssey_read_pad)) return;
     if (!callback_thunk(image+0x499c20,8,(const void*)odyssey_unit_tick)) {
         memcpy(image+0x8ac6f5,"\x49\x89\xc6\x8b\x43\x10",6);

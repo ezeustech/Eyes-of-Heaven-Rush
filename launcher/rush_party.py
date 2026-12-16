@@ -17,9 +17,9 @@ from nacl.exceptions import CryptoError
 from nacl.secret import SecretBox
 from nacl.signing import SigningKey, VerifyKey
 
-VERSION = b'RUSH-pair-06'
+VERSION = b'RUSH-pair-07'
 TTL = 600
-FRAME = 960
+FRAME = 1104
 RX = slice(FRAME,2*FRAME)
 RX_SEQ = slice(2*FRAME,2*FRAME+8)
 TX_SEQ = slice(2*FRAME+8,2*FRAME+16)
@@ -169,7 +169,7 @@ class Party:
         self.stop = threading.Event()
         self.last_frame = bytes(FRAME)
         self.tag = 'Local\\RushParty-'+secrets.token_hex(16)
-        self.mem = mmap.mmap(-1, 2048, **({'tagname':self.tag} if os.name=='nt' else {}))
+        self.mem = mmap.mmap(-1, 2*FRAME+16, **({'tagname':self.tag} if os.name=='nt' else {}))
 
     def open(self, address, invite='', port=PORT, expected=None):
         self.expected = expected

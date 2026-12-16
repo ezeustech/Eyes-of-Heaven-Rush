@@ -6,7 +6,7 @@
 #include "../src/odyssey_link.inc"
 
 int main(void) {
-    static uint64_t storage[256];
+    static uint64_t storage[OD_MAP_SIZE/8];
     od_map=(unsigned char *)storage;
     unsigned char *rx=od_map+OD_FRAME;
     uint64_t *seq=&storage[2*OD_FRAME/8];

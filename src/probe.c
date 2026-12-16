@@ -1222,7 +1222,6 @@ static unsigned rush_stop_seconds(uintptr_t base, uintptr_t player) {
 }
 
 #include "rotation_bridge.h"
-#include "odyssey_controls.inc"
 static unsigned rush_stop_hz;
 static struct { uintptr_t gauge; float charge; } rush_pending_stop[4];
 
@@ -1230,6 +1229,7 @@ static struct { uintptr_t gauge; float charge; } rush_pending_stop[4];
  * lock. The life update runs on simulation ticks, including at full HP. */
 typedef struct { uintptr_t owner; unsigned active, blocked; uint64_t until_ms; } RushLock;
 static RushLock rush_locks[4];
+#include "odyssey_controls.inc"
 static uint64_t rush_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC,&t);
@@ -1635,7 +1635,7 @@ static void __attribute__((ms_abi)) rush_counter_tick(uint64_t manager,uint64_t 
             if (!request) continue;
             uintptr_t life=*(uintptr_t*)(owner+0x358);
             if (!life || !(*(float*)(life+0x18)>0)) continue;
-            if (lock->owner==owner && rush_locked(lock,id)) continue;
+            if (od_host_lock(id,lock->owner==owner && rush_locked(lock,id))) continue;
             uintptr_t arr=*(uintptr_t*)(owner+0x6e8);
             if (!arr || *(uintptr_t*)(owner+0x6f0)<arr+21*8 || *(unsigned*)(pl+0x6300)!=20) continue;
             uintptr_t g=*(uintptr_t*)(arr+20*8);
@@ -1746,6 +1746,7 @@ static void __attribute__((ms_abi)) rush_life_tick(uint64_t life, uint64_t slot,
     uintptr_t actor=active_member<12 ? *(uintptr_t*)(owner+0x50+8*active_member) : 0;
     float *current=(float*)(life+0x18);
     if (*(uintptr_t*)(owner+0x358)==life) {
+        if(od_role()==2)od_before_life(id,life);
         if (rush_balance) rush_flash_tick(id,owner,base);
         *current=rot_tick(id,*current,rush_stop_hz,actor ? *(unsigned*)(actor+0x5738) : 0,actor ? (float*)(actor+0x80) : NULL);
         if (od_role() && rot_pair_sending()) od_recovery_tick(id,life);
@@ -1822,7 +1823,7 @@ static void __attribute__((ms_abi)) rush_stop_check(uint64_t unused, uint64_t sl
     unsigned id=*(unsigned*)(owner+0x104);
     if (id>=4) return;
     RushLock *lock=&rush_locks[id];
-    int blocked=lock->owner==owner && rush_locked(lock,id);
+    int blocked=od_host_lock(id,lock->owner==owner && rush_locked(lock,id));
     if (blocked && lock->until_ms && !lock->blocked) {
         lock->blocked=1;
         printf("Rush cooldown: player %u locked\n",id);

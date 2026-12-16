@@ -36,6 +36,21 @@ Pair check""")
         self.assertEqual(report["combat"]["first_hp"]["guest"], 299)
         self.assertEqual(report["combat"]["largest_hp_difference"], 5)
 
+    def test_damage_ledger(self):
+        host = self.sample.replace("Pair clock", """Authority host 1 3 1 1 42.000 80.000 1 0
+Authority host 1 3 1 2 27.000 60.000 1 0
+Pair clock""")
+        message = "Authority applied 1 3 1 2 27.000 60.000 late 1 0\n"
+        guest = self.sample.replace("Pair clock", message + "Pair clock")
+        report = compare(host, guest)
+        self.assertEqual(report["authority"]["contacts"], 2)
+        self.assertEqual(report["authority"]["agreed"], 1)
+        self.assertEqual(report["authority"]["paths"], {"late": 1})
+        for text in (self.sample, guest.replace("27.000", "28.000"),
+                     guest.replace("late 1 0", "late 1 1"),
+                     guest.replace(message, message * 2), guest.replace("1 3 1 2", "2 3 1 2")):
+            self.assertFalse(compare(host, text)["matched_at_logged_precision"])
+
     def test_incomplete(self):
         for text in ["", self.sample.split("Odyssey: score")[0], self.sample * 2]:
             self.assertFalse(compare(self.sample, text)["complete"])

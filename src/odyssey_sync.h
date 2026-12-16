@@ -80,6 +80,36 @@ typedef struct {
     int16_t x,y;
 } OdControl;
 typedef struct { uint32_t flags[4]; float vectors[9]; uint32_t target; } OdIntent;
+// A fighter can take several contacts within one controller pass. The host
+// publishes the last resolved life state and the number of contacts per
+// fighter, so a rapid combo cannot evict another slot's KO from the packet.
+enum { OD_KO=1, OD_AFTER_LIFE=2, OD_ACTIVE=65535 };
+typedef struct {
+    float hp[4],recovery[4];
+    uint8_t contacts[4],status[4]; // high nibble holds the three broken bars
+    uint16_t cooldown[4];          // milliseconds left at the start of the step
+} OdCombat;
+static inline int od_combat_valid(const OdCombat *c,unsigned id,float maximum){
+    if(id>=4 || (c->cooldown[id]!=OD_ACTIVE && c->cooldown[id]>15000))return 0;
+    if(!c->contacts[id])return !c->status[id] && !c->hp[id] && !c->recovery[id];
+    return !(c->status[id]&12) && (c->status[id]>>4)<=8 &&
+        (!(c->status[id]&OD_KO) || c->hp[id]==0) &&
+        c->hp[id]>=0 && c->hp[id]<=maximum &&
+        c->recovery[id]>=0 && c->recovery[id]<=maximum;
+}
+static inline void od_record_hit(OdCombat *c,unsigned id,float hp,float recovery,
+                                 unsigned bars,int ko,int after){
+    if(id>=4 || bars>8)return;
+    c->hp[id]=hp;
+    c->recovery[id]=recovery;
+    c->status[id]=(uint8_t)((bars<<4)|(ko && !hp?OD_KO:0)|(after?OD_AFTER_LIFE:0));
+    if(c->contacts[id]<255)++c->contacts[id];
+}
+static inline uint16_t od_cooldown(uint64_t now,uint64_t until,unsigned active){
+    if(active)return OD_ACTIVE;
+    if(until<=now)return 0;
+    return (uint16_t)(until-now>15000?15000:until-now);
+}
 typedef struct { float hp,x,y,z,recovery; } OdPose;
 typedef struct {
     uint32_t serial,tick;
@@ -89,7 +119,20 @@ typedef struct {
     OdIntent cpu[2];
     OdPose actor[4];
     uint16_t action[4]; // Diagnostic only. Never inject an action into the native state machine.
+    OdCombat combat;
 } OdStep;
+// A ledger belongs to one host step. Never consume a retransmission, other
+// round, stale phase, or a result for a fighter with a different maximum.
+typedef struct { uint32_t serial,tick; unsigned applied,life; } OdLedger;
+static inline int od_claim_hit(OdLedger *l,const OdStep *s,unsigned id,float maximum,int flush){
+    if(id>=4 || !l->serial || l->serial!=s->serial || !l->tick || l->tick!=s->tick ||
+       (l->applied&(1u<<id)) || !s->combat.contacts[id] ||
+       !od_combat_valid(&s->combat,id,maximum))return 0;
+    if(!flush && !!(s->combat.status[id]&OD_AFTER_LIFE)!=!!(l->life&(1u<<id)))return 0;
+    l->applied|=1u<<id;
+    return 1;
+}
+
 typedef struct { OdStep step[3]; } OdStream;
 // Store a two-bit opponent selection for each fighter in the existing byte.
 // 0 unknown, 1 unlocked, 2/3 opposing team's first/second slot.
@@ -191,6 +234,7 @@ static inline int od_step_valid(const OdStep *s,unsigned serial){
         if((s->pads&(16u<<i)) && !(s->pads&(4u<<i)))return 0;
         if(s->control[i].angle>32768)return 0;
     }
+    for(unsigned i=0;i<4;i++)if(!od_combat_valid(&s->combat,i,1.e9f))return 0;
     for(unsigned i=0;i<4;i++)if(s->bars[i]>8 || (s->bars[i] && !(s->poses&(1u<<i))))return 0;
     for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){
         const OdPose *p=&s->actor[i];

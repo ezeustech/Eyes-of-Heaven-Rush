@@ -38,6 +38,30 @@ def combat_detail(checks):
                 first_hp=first_damage, largest_hp_difference=largest_damage)
 
 
+def authority_detail(host, guest):
+    """Match final hit receipts by round, tick and target. A multihit on one
+    slot is committed once at its last resolved value for that step."""
+    sent, applied, paths = {}, {}, {}
+    duplicate = 0
+    for m in re.finditer(r"Authority host (\d+) (\d+) (\d) (\d+) ([\d.]+) ([\d.]+) (\d) (\d)", host):
+        key = m.group(1, 2, 3)
+        sent[key] = m.group(4, 5, 6, 7, 8)
+    for m in re.finditer(r"Authority applied (\d+) (\d+) (\d) (\d+) ([\d.]+) ([\d.]+) (\w+) (\d) (\d)", guest):
+        key = m.group(1, 2, 3)
+        duplicate += key in applied
+        applied[key] = m.group(4, 5, 6, 8, 9)
+        paths[m[7]] = paths.get(m[7], 0) + 1
+    agreed = sum(applied.get(k) == v for k, v in sent.items())
+    return dict(slots=sorted({int(k[2]) for k in sent}),
+                lock_overrides=guest.count("Authority lock "),
+                contacts=sum(int(z[0]) for z in sent.values()), host_steps=len(sent),
+                applied_steps=len(applied), agreed=agreed, paths=paths,
+                suppressed=guest.count("Authority suppressed "),
+                missing=len(sent.keys() - applied.keys()), unexpected=len(applied.keys() - sent.keys()),
+                different=len(sent.keys() & applied.keys()) - agreed, duplicates=duplicate,
+                warnings=guest.count("Authority missing "))
+
+
 def compare(host, guest):
     peers = host, guest
     ready = [unique(r"^(\d+), ready after", s) for s in peers]
@@ -59,7 +83,10 @@ def compare(host, guest):
 
     a, b = decisions(h), decisions(g)
     shared = a.keys() & b.keys()
+    authority = authority_detail(h, g)
     errors = {
+        "host_damage_errors": sum(authority[k] for k in
+                                  ("missing", "unexpected", "different", "duplicates", "warnings")),
         "actions": sum(z[2] != z[3] for z in checks),
         "rounded_hp": sum(z[4] != z[5] for z in checks),
         "position_at_logged_precision": sum(float(z[6]) != 0 for z in checks),
@@ -80,7 +107,7 @@ def compare(host, guest):
                and tallies[0] == tallies[1] and cooldowns[0] == cooldowns[1]
                and tallies[0][0] == grades[0][1])
     return dict(rounds=ready, grades=grades, tallies=tallies, actor_samples=len(checks),
-                combat=combat_detail(checks), angle_repairs=g.count("Pair heading "),
+                authority=authority, combat=combat_detail(checks), angle_repairs=g.count("Pair heading "),
                 last_sample_tick=last, cpu_samples=len(shared), bar_repairs=g.count("Pair bars"),
                 cooldowns_match=cooldowns[0] == cooldowns[1], differences=errors,
                 complete=complete, matched_at_logged_precision=matched)

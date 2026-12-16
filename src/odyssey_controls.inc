@@ -43,7 +43,8 @@ int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *po
     }
     if(serial!=od_step.serial)return 0;
     if(od_role()==1){
-        od_step.actor[id]=(OdPose){*hp,pos[0],pos[1],pos[2],action};
+        od_step.actor[id]=(OdPose){*hp,pos[0],pos[1],pos[2],*hp};
+        od_step.action[id]=(uint16_t)action;
         od_step.poses|=1u<<id;
         return 0;
     }
@@ -52,9 +53,18 @@ int od_actor_frame(unsigned serial,unsigned id,float maximum,float *hp,float *po
         const OdPose *s=&od_step.actor[id];
         float dx=s->x-pos[0],dy=s->y-pos[1],dz=s->z-pos[2];
         printf("Pair check %u %u act %x/%x hp %.0f/%.0f error %.2f\n",od_step.tick,id,
-            action,s->action,*hp,s->hp,sqrtf(dx*dx+dy*dy+dz*dz));
+            action,od_step.action[id],*hp,s->hp,sqrtf(dx*dx+dy*dy+dz*dz));
     }
     return od_follow_pose(&od_step,serial,id,maximum,hp,pos);
+}
+
+static void od_recovery_tick(unsigned id,uintptr_t life){
+    if(id>=4 || !od_round || od_step.serial!=od_round || !(od_step.poses&(1u<<id)))return;
+    float *target=(float*)(life+0x8c);
+    const float maximum=*(float*)(life+0x1c);
+    if(od_role()==1){
+        if(*target>=0 && *target<=maximum)od_step.actor[id].recovery=*target;
+    }else if(od_fresh)od_follow_recovery(&od_step,od_round,id,maximum,target);
 }
 
 static void __attribute__((ms_abi)) od_cpu_commands(uint64_t a,uint64_t b,
@@ -230,7 +240,7 @@ static void od_begin_step(unsigned serial){
     od_send_controls(serial);
     // A small bounded wait prevents the guest running one command twice
     // at packet boundaries. Stop blocking if the sender goes quiet.
-    unsigned budget=!od_steps?3200:od_wait_misses>=2?0:72;
+    unsigned budget=!od_steps?3200:od_wait_misses>=2?0:od_intro==3?650:72;
     ++od_steps;
     uint64_t end=GetTickCount64()+budget;
     for(;;){
@@ -246,7 +256,7 @@ static void od_begin_step(unsigned serial){
                 break;
             }
         }
-        if(GetTickCount64()>=end){
+        if(GetTickCount64()>=end || (od_intro==3 && !rot_pair_live())){
             od_wait_misses++;
             od_step=(OdStep){0};
             break;

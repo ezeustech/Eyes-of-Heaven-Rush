@@ -4,6 +4,76 @@
 using namespace Rotation;
 int main(){
     duo=true;
+    GradeSync hostGrade{},guestGrade{};
+    assert(!hostGrade.host(1,-1,true,false));
+    for(unsigned n=1;n<=4096;++n){
+        auto old=hostGrade.result;
+        unsigned points=n*13;
+        for(int f=0;f<20;f++){
+            assert(hostGrade.host(n,points,false,false));
+            assert(!hostGrade.result.advance);
+        }
+        for(int f=1;f<=75;f++){
+            assert(hostGrade.host(n,points,true,false));
+            assert(hostGrade.result.advance==(f==75));
+            assert(guestGrade.guest(n,hostGrade.result));
+            assert(!guestGrade.guest(n,old));
+            assert(guestGrade.result.points==points);
+        }
+        auto stale=hostGrade.result;stale.advance=0;
+        assert(!guestGrade.guest(n,stale));
+        assert(guestGrade.pulse(22) && !guestGrade.pulse(28));
+    }
+    assert(!guestGrade.guest(1,{1,1000001,1,0}));
+    assert(!guestGrade.guest(1,{1,100,1,3}));
+    for(int i=0;i<360;i++)hostGrade.host(4100,250,false,false);
+    assert(hostGrade.result.advance);
+    printf("4096 consecutive score handoffs passed.\n");
+    // Reuse both run objects across real transitions, including reinforcements,
+    // random routes, recovery, boss rewards and guest character changes.
+    uint32_t serial=0;
+    unsigned extra=0,retries=0,bonuses=0;
+    for(int i=0;i<Count;i++){
+        Run host,guest;
+        Vault items{};
+        bool retriesOnFloor=false;
+        items.bag[Arrow]=2;
+        host.hero=i;host.route=i%2;host.level=i%4;
+        host.start(501+i);
+        uint64_t expected=0;
+        while(host.floor<=64){
+            assert(host.phase==Brief);
+            if(!host.wave){
+                guestHero=(i+int(host.floor))%Count;
+                guestLook=looks(guestHero)*Palettes-1;
+            }else ++extra;
+            auto packet=PairRound::from(host,++serial);
+            assert(packet.unpack(guest));
+            assert(guest.floor==host.floor && guest.wave==host.wave && guest.stage==host.stage);
+            assert(guest.score==host.score && guest.carry==host.carry && guest.cpu()==host.cpu());
+            assert(!memcmp(host.ranks,guest.ranks,sizeof host.ranks));
+            for(int k=0;k<4;k++)assert(host.lineup().ids[k]==guest.lineup().ids[k]);
+            bool lost=(host.floor==5 && !host.wave && items.bag[Arrow]>=2 && !retriesOnFloor);
+            host.phase=Battle;
+            uint32_t pts=serial%50000+100;
+            expected+=pts;
+            host.outcome(!lost,.65f,items,pts);
+            host.outcome(!lost,.65f,items,pts);
+            assert(host.score==expected);
+            if(lost){
+                ++retries;retriesOnFloor=true;
+                assert(host.phase==Recover && host.use(items,Arrow));
+                continue;
+            }
+            while(host.phase==Reward){
+                host.take();assert(host.phase==Items);
+                host.loot(items);++bonuses;
+            }
+            if(host.phase==Transit)host.phase=Brief;
+        }
+    }
+    printf("Continuity: %u fights, %u extra waves, %u retries, %u rewards.\n",serial,extra,retries,bonuses);
+    assert(extra && retries==Count && bonuses>=Count*64);
     std::set<int> chapters,heroes;
     int count=0;
     for(int hero=0;hero<Count;hero++){

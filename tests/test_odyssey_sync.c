@@ -31,7 +31,8 @@ int main(void){
     d.target=1;d.vectors[0]=NAN;assert(!od_replay(copy,&d,7));
     OdStream stream={0};
     OdStep step={.serial=7,.pads=3,.poses=1};
-    step.actor[0]=(OdPose){100,11,12,13,3};
+    step.actor[0]=(OdPose){100,11,12,13,100};
+    step.action[0]=3;
     step.control[1]=od_pack_control(od_sample(7,11,raw,0,1));
     od_record_cpu(&step,0,data,1);
     for(int i=1;i<=5;i++){
@@ -47,6 +48,19 @@ int main(void){
     float xyz[]={1,2,3},hp=23;
     step.tick=12;
     assert(od_follow_pose(&step,7,0,100,&hp,xyz) && hp==100 && xyz[0]==11);
+    float recovery=33;
+    assert(!od_follow_recovery(&step,8,0,100,&recovery) && recovery==33);
+    assert(od_follow_recovery(&step,7,0,100,&recovery) && recovery==100);
+    step.actor[0].recovery=NAN;
+    assert(!od_step_valid(&step,7) && !od_follow_recovery(&step,7,0,100,&recovery));
+    step.actor[0].recovery=110;
+    assert(!od_follow_recovery(&step,7,0,100,&recovery));
+    step.actor[0].recovery=100;
+    // A tiny drift on a close hit must not accumulate into different hitboxes.
+    xyz[0]=11.12f;
+    assert(od_follow_pose(&step,7,0,100,&hp,xyz) && xyz[0]==11);
+    step.actor[0].hp=0;xyz[1]=923;
+    assert(od_follow_pose(&step,7,0,100,&hp,xyz) && hp==0 && xyz[1]==12);
     step.actor[0].x=NAN;
     assert(!od_step_valid(&step,7) && !od_follow_pose(&step,7,0,100,&hp,xyz));
     step.actor[0].x=0;

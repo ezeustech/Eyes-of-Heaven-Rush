@@ -77,13 +77,14 @@ typedef struct {
     int16_t x,y;
 } OdControl;
 typedef struct { uint32_t flags[4]; float vectors[9]; uint32_t target; } OdIntent;
-typedef struct { float hp,x,y,z; uint32_t action; } OdPose;
+typedef struct { float hp,x,y,z,recovery; } OdPose;
 typedef struct {
     uint32_t serial,tick,consumed;
     uint8_t poses,cpus,pads,reserved;
     OdControl control[2];
     OdIntent cpu[2];
     OdPose actor[4];
+    uint16_t action[4]; // Diagnostic only. Never inject an action into the native state machine.
 } OdStep;
 typedef struct { OdStep step[3]; } OdStream;
 static inline OdControl od_pack_control(OdSample s){
@@ -114,7 +115,7 @@ static inline int od_step_valid(const OdStep *s,unsigned serial){
        s->poses>15 || s->cpus>3 || s->pads>3)return 0;
     for(unsigned i=0;i<4;i++)if(s->poses&(1u<<i)){
         const OdPose *p=&s->actor[i];
-        if(!(p->hp>=0 && p->hp<=1.e9f && fabsf(p->x)<50000 &&
+        if(!(p->hp>=0 && p->hp<=1.e9f && p->recovery>=0 && p->recovery<=1.e9f && fabsf(p->x)<50000 &&
              fabsf(p->y)<50000 && fabsf(p->z)<50000))return 0;
     }
     for(unsigned i=0;i<2;i++)if(s->cpus&(1u<<i)){
@@ -141,6 +142,15 @@ static inline const OdStep *od_next_step(const OdStream *history,unsigned serial
     }
     return newest;
 }
+// Damage can leave recoverable life above current HP. Replaying only
+// current HP lets local regeneration repeatedly undo a correction.
+static inline int od_follow_recovery(const OdStep *s,unsigned serial,unsigned id,float maximum,float *target){
+    if(!serial || serial!=s->serial || !s->tick || !target || id>=4 || !(s->poses&(1u<<id)))return 0;
+    const OdPose *p=&s->actor[id];
+    if(!(p->hp>=0 && p->hp<=maximum && p->recovery>=0 && p->recovery<=maximum))return 0;
+    *target=p->recovery;
+    return 1;
+}
 static inline int od_follow_pose(const OdStep *s,unsigned serial,unsigned id,float maximum,
                                  float *hp,float *pos){
     if(!serial || s->serial!=serial || !s->tick || id>=4 ||
@@ -151,10 +161,12 @@ static inline int od_follow_pose(const OdStep *s,unsigned serial,unsigned id,flo
     *hp=p->hp;
     // This position is from the identical pre-command phase of the host
     // step. Never project a velocity through a turn, hit or jump.
-    if(s->tick>10 && p->hp>0){
+    // A zero-life fighter can still move until the engine resolves the
+    // final hit (falls, hit stop, delayed KO). Keep its position in step.
+    if(s->tick>10){
         float dx=p->x-pos[0],dy=p->y-pos[1],dz=p->z-pos[2];
         float d2=dx*dx+dy*dy+dz*dz;
-        if(d2>.25f && d2<16000000.f){
+        if(d2>.0025f && d2<16000000.f){
             pos[0]=p->x;pos[1]=p->y;pos[2]=p->z;
         }
     }

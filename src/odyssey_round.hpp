@@ -11,6 +11,42 @@ struct PairChoice {
     }
 };
 static_assert(sizeof(PairChoice)<=OD_PLAN-OD_CHOICE);
+// Host -> guest at OD_RESULT. OD_CHOICE occupies the same offset in the
+// opposite direction. The previous round's result remains readable through
+// stage selection until the next grade is published.
+struct PairResult {
+    uint32_t serial=0,points=0,advance=0,reinforce=0;
+    bool valid(unsigned round)const{
+        return serial && serial==round && points<=1000000 && advance<=1 && reinforce<=1;
+    }
+};
+static_assert(sizeof(PairResult)<=OD_PLAN-OD_RESULT);
+struct GradeSync {
+    PairResult result{};
+    unsigned ticks=0, together=0;
+    bool host(unsigned round,int points,bool peer,bool advanced){
+        if(!round || points>1000000)return false;
+        if(result.serial!=round){
+            if(points<0 && !advanced)return false;
+            *this={};
+            result.serial=round;
+        }
+        if(points>=0)result.points=unsigned(points);
+        ++ticks;
+        if(peer)++together;
+        // Give both players time to read the grade. Keep a solo fallback
+        // if the other player left or never reached a score screen.
+        if(advanced || together>=75 || ticks>=360)result.advance=1;
+        return true;
+    }
+    bool guest(unsigned round,const PairResult& packet){
+        if(!packet.valid(round))return false;
+        if(result.serial==round && result.advance && !packet.advance)return false;
+        result=packet;
+        return true;
+    }
+    bool pulse(unsigned age)const{return result.advance && age%22<4;}
+};
 struct PairRound {
     uint64_t seed,rng,floor,score;
     uint32_t serial;

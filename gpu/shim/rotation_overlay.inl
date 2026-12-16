@@ -27,6 +27,10 @@ static int portraitStep(int who,int horizontal,int vertical){
 }
 static bool continuing=false,scoreVisible=false,scoreBridge=false,scoreBypass=false;
 static int resultAt=0,menuAt=0,nextAt=0,roundPoints=0;
+static GradeSync grade;
+static int gradeAt=0,hostDoneAt=0;
+static bool catchUp=false;
+static bool gradeDriving=false;
 static bool applied=false;
 static unsigned pairSerial=0;
 static bool waitAck=false,offered=false,lockedIn=false;
@@ -47,7 +51,7 @@ static std::chrono::steady_clock::time_point launch;
 extern "C" int odyssey_preparing(){return fastMenu.load(std::memory_order_relaxed);}
 static int elapsed(){return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-launch).count());}
 static bool routing=false,routed=false,guestHud=false;
-static void refresh(){visible=routing || guestHud || scoreVisible || scoreBridge || panel || (scene==0x7c) || pending || (r.phase==Battle && scene==0x12);}
+static void refresh(){visible=routing || guestHud || catchUp || gradeDriving || scoreVisible || scoreBridge || panel || (scene==0x7c) || pending || (r.phase==Battle && scene==0x12);}
 static void persist(){
     if(od_role()==2)return;
     saveError=!profile.save(file);
@@ -70,6 +74,7 @@ static void load(){
     printf("Odyssey: Free Battle ready, %d characters, %d encounters\n",Count,N);
 }
 static void arm(){
+    grade={};gradeAt=hostDoneAt=0;catchUp=false;gradeDriving=guestHud=false;
     roundPoints=0;resultAt=menuAt=nextAt=0;scoreBypass=scoreBridge=scoreVisible=false;
     launch=std::chrono::steady_clock::now();manual=false;
     panel=false;pending=true;applied=false;stageAt=0;started=clockFrame;autoPad=0;
@@ -138,6 +143,17 @@ static bool apply(uintptr_t address,uintptr_t base){
 }
 extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultState,int menuState,int points){
     std::lock_guard lk(gate);clockFrame++;
+    // Keep listening even during local combat. A missed native KO can
+    // otherwise leave the guest fighting after the host has moved on.
+    if(od_role()==2 && r.phase==Battle && pairSerial){
+        PairResult packet{};
+        if(od_receive(OD_RESULT,&packet,sizeof packet) && grade.guest(pairSerial,packet)){
+            roundPoints=packet.points;
+            if(!hostDoneAt)hostDoneAt=clockFrame;
+        }
+    }
+    catchUp=hostDoneAt && clockFrame-hostDoneAt>150 && next==0xe &&
+            resultState<0 && r.phase==Battle && !gradeAt;
     if(scene!=next){
         printf("Odyssey: scene %02x at %d, setup %d ms\n",next,clockFrame,pending?elapsed():0);
         if(scene==0xe || next==0x7c || next==0x1b)focusPartner=false;
@@ -146,7 +162,19 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
         if(scene==0x7c)load();
         if(continuing && !pending && !panel && (scene==0x1b || scene==0x7c) && r.phase==Brief && loaded)panel=true;
         if(r.phase==Battle && next!=14 && battleAt && clockFrame-battleAt>80){
-            if(battle.result())finish(battle.result()>0);
+            // Only the host can settle a wave or spend inventory. The
+            // guest waits for the following descriptor, even on a timeout.
+            if(od_role()==2){
+                r.phase=Brief;panel=true;pending=applied=continuing=false;
+                hide=true;dressing=lockedIn=false;
+                if(grade.result.valid(pairSerial) && grade.result.reinforce && chosen.valid(pairSerial)){
+                    ++chosen.serial;
+                    od_publish(OD_CHOICE,&chosen,sizeof chosen);
+                    lockedIn=true;
+                    printf("Odyssey: retaining partner for reinforcement %u\n",chosen.serial);
+                }
+                printf("Odyssey: guest staged after round %u\n",pairSerial);
+            }else if(battle.result())finish(battle.result()>0);
             else {r.phase=Report;r.pick=0;panel=true;hide=true;}
         }
     }
@@ -167,10 +195,29 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
         else if(t>=116 && t<121)autoPad=0x20;
         else if(t>=157 && t<162)autoPad=0x4000;
     }
+    gradeDriving=false;
     if(scene!=0xe || r.phase!=Battle){
         scoreBridge=false;resultAt=menuAt=0;
     }else if(resultState>=4){
-        if(points>=0)roundPoints=points;
+        if(od_role() && pairSerial && !scoreBypass){
+            if(!gradeAt){
+                gradeAt=clockFrame;
+                printf("Odyssey: grade %u, local points %d, outcome %d\n",pairSerial,points,battle.result());
+                if(od_role()==2)od_publish(OD_GRADE,&pairSerial,sizeof pairSerial);
+            }
+            if(od_role()==1){
+                unsigned peer=0;
+                bool ready=od_receive(OD_GRADE,&peer,sizeof peer) && peer==pairSerial;
+                if(grade.host(pairSerial,points,ready,resultState>=5)){
+                    grade.result.reinforce=battle.result()>0 && r.wave+1<r.waves();
+                    od_publish(OD_RESULT,&grade.result,sizeof grade.result);
+                }
+            }
+            if(grade.result.valid(pairSerial))roundPoints=grade.result.points;
+            gradeDriving=resultState==4;
+            if(gradeDriving && (grade.pulse(clockFrame-gradeAt) ||
+                (clockFrame-gradeAt>480 && (clockFrame-gradeAt)%22<4)))autoPad=0x4000;
+        }else if(points>=0)roundPoints=points;
         scoreVisible=resultState==4 && points>=0;
         // Let the player read the native grade and advance it. From the
         // points popup on, cover the rematch prompts with a running tally.
@@ -262,7 +309,7 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
         }
     }
     if(od_role()){
-        unsigned n=(scene==0xe && r.phase==Battle && applied && !resultAt)?pairSerial:0;
+        unsigned n=(scene==0xe && r.phase==Battle && applied && !gradeAt && !resultAt)?pairSerial:0;
         if(pairBattle.exchange(n)!=n)od_publish(OD_BATTLE,&n,sizeof n);
     }
     fastMenu.store(pending && !waitAck && (scene==0x7c || scene==0x1b || scene==0x1d),std::memory_order_relaxed);
@@ -281,8 +328,9 @@ extern "C" int rot_input(uint32_t* buttons){
         if(press&0x2000){routing=false;autoPad=0;hide=true;refresh();}
         *buttons=autoPad;return 1;
     }
+    if(gradeDriving){*buttons=autoPad;return 1;}
     if(scoreBridge){
-        if(press&0x2000){scoreBridge=false;scoreBypass=true;autoPad=0;hide=true;refresh();}
+        if(!od_role() && (press&0x2000)){scoreBridge=false;scoreBypass=true;autoPad=0;hide=true;refresh();}
         *buttons=autoPad;return 1;
     }
     if(hide){if(!b)hide=false;*buttons=0;return 1;}
@@ -590,7 +638,7 @@ struct Art {
 static void draw(){
     std::lock_guard lk(gate);
     bool loading=pending||(r.phase==Battle && scene==0x12);
-    if(!routing&&!guestHud&&!scoreVisible&&!scoreBridge&&!panel&&!loading&&scene!=0x7c)return;
+    if(!routing&&!guestHud&&!catchUp&&!gradeDriving&&!scoreVisible&&!scoreBridge&&!panel&&!loading&&scene!=0x7c)return;
     static Art art;
     art.open();
     auto list=ImGui::GetForegroundDrawList();
@@ -633,6 +681,11 @@ static void draw(){
         pic(128+id,x+d*.044f,y+d*.044f,d*.912f,d*.912f);
         pic(122,x,y,d,d,ring%3*120,ring/3*136+8,120,120);
     };
+    if(catchUp){
+        bar(46,true,1350,90);
+        label(85,58,51,"Host finished   /   Options > Character Select to rejoin",1180,gold);
+        return;
+    }
     if(guestHud && !scoreVisible && !scoreBridge && !panel && !loading){
         const auto& hp=battle.life[1];
         if(hp.max<=0 || guestHero<0 || guestHero>=Count)return;
@@ -675,7 +728,8 @@ static void draw(){
         for(int i=int(text.size())-3;i>0;i-=3)text.insert(i,",");
         return text;
     };
-    if(scoreVisible&&!scoreBridge){
+    const bool partyGrade=od_role() && (gradeDriving || scoreBridge);
+    if(scoreVisible&&!scoreBridge && !partyGrade){
         pic(39,1920,26,-671,93);
         label(1600,45,47,fmt::format("Run Score    {}",tally(r.score+roundPoints)),545,gold,true,true);
         return;
@@ -686,7 +740,7 @@ static void draw(){
         label(102,609,48,"PARTY    /    Waiting for host to choose a fight",904,gold);
         return;
     }
-    if(!scoreBridge&&!panel&&!loading){
+    if(!partyGrade&&!scoreBridge&&!panel&&!loading){
         bar(599,false,941,75);button(3,94,611,53);
         label(158,609,55,"Bizarre Odyssey",690);return;
     }
@@ -760,10 +814,15 @@ static void draw(){
             button(key,x,970,49);label(x+56,973,39,t,spacing(t)+1,ink);x+=93+spacing(t);
         }
     };
-    if(scoreBridge){
-        title("Run Score",fmt::format("Chapter {}     {}",r.floor,r.fight().name));
+    if(scoreBridge || partyGrade){
+        title(partyGrade?"Party Score":"Run Score",fmt::format("Chapter {}     {}",r.floor,r.fight().name));
         featured(r.hero);
-        const int elapsed=std::max(0,clockFrame-resultAt);
+        if(partyGrade && !grade.result.valid(pairSerial)){
+            bar(450,true,1220,110);
+            label(146,468,58,"Waiting for the host's score",958,gold);
+            return;
+        }
+        const int elapsed=std::max(0,clockFrame-(partyGrade?gradeAt:resultAt));
         float f=std::clamp((elapsed-5)/36.f,0.f,1.f);
         uint64_t earned=uint64_t(roundPoints*(1.f-(1.f-f)*(1.f-f))+.5f);
         label(146,345,51,"Previous",450);
@@ -773,8 +832,10 @@ static void draw(){
         bar(585,true,1220,110);
         label(146,602,65,"Run Score",454);
         label(795,599,69,tally(r.score+earned),463,gold,true,true);
-        help(battle.result()<0?"Battle over":r.wave+1<r.waves()?"Reinforcements are on the way!":"Choose your rewards next.");
-        keys({{0,"Manual results"}});return;
+        if(partyGrade)help(grade.result.reinforce?"Reinforcements incoming! Your fighters carry over.":"Returning to the party...");
+        else help(battle.result()<0?"Battle over":r.wave+1<r.waves()?"Reinforcements are on the way!":"Choose your rewards next.");
+        if(!od_role())keys({{0,"Manual results"}});
+        return;
     }
     if(archive||inventory){
         int cur=archive?archiveIndex:bagIndex,n=archive?profile.fallen:int(Total);

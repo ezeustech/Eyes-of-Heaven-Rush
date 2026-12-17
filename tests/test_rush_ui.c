@@ -8,7 +8,7 @@ int main(int argc,char **argv){
     assert(argc==3);
     load_english(argv[1]);
     load_anime(argv[2]);
-    assert(english_count==273 && anime_count==444);
+    assert(english_count==273 && anime_count==161);
     int chapter=0;
     for(unsigned i=0;i<english_count;i++){
         const RushEnglishRange *patch=&english_ranges[i];

@@ -11,9 +11,9 @@ Two PCs, two cameras and one Bizarre Odyssey run. The host owns the run and pick
 5. **Start together** automatically opens Bizarre Odyssey after the title call. The host chooses a run and confirms the fight. The guest gets a separate **Player 2** screen. If a dialog interrupts startup, dismiss it and enter **Free Battle** on that PC. In solo play, press **Square** or **F** in Free Battle as usual. Use the D-pad or L1/R1 to pick a fighter, then confirm. Choose a costume with Left/Right and a color with Up/Down. Confirm **Ready** to lock in for this fight. Choose again at the start of each chapter. Your fighter and outfit carry over to reinforcements. When both games acknowledge the matchup, preparation starts.
 6. Let both intros play through. Avoid skipping cutscenes or pausing on one PC. The party tally uses the host's score and advances automatically. The host chooses rewards. If the guest is still in combat after the host finishes and a rejoin prompt appears, use **Options > Character Select > Yes** on the guest PC. Leave the host on the Odyssey screen. If the link itself has dropped, exit the game and create a fresh party.
 
-## Party Preview 5
+## Party Preview 6
 
-Use **Check for updates** on both PCs before creating a new party. Both players need **0.1.0-party.5**. Older builds use an incompatible protocol. Each player can toggle **Anime textures** separately in **Mods & settings**. See the bundled 4.2 notes for local import instructions. The multiplayer stream includes no textures.
+Use **Check for updates** on both PCs before creating a new party. Use **0.1.0-party.6** on both PCs for the Anime texture fix. Preview 6 retains the Preview 5 network protocol. Each player can toggle **Anime textures** separately in **Mods & settings**. See the [Preview 6 notes](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.6) for local import instructions. The multiplayer stream includes no textures.
 
 ## Friends
 

@@ -32,9 +32,10 @@ int main(int argc,char **argv){
     assert(!anime_parse(mock,sizeof mock));
     if(argc==2){
         load_anime(argv[1]);
-        assert(anime_count==444);
+        assert(anime_count==161);
         for(unsigned i=0;i<anime_count;i++){
             const RushAnime *a=anime_index+i;
+            assert(a->region==3); /* Leave both native body archives untouched. */
             unsigned char *sample=malloc(a->length+2);
             assert(sample);
             sample[0]=sample[a->length+1]=42;

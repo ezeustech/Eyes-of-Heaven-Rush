@@ -50,7 +50,7 @@ RUSH_VOICES = ["Dio Brando","Jonathan Joestar","Will A. Zeppeli","Robert E.O. Sp
 RUSH_CAPS = (30, 60, 120)
 NAME = 'Eyes of Heaven Rush' if RUSH else 'Heaven'
 # This build (release tags would be v<VERSION>; their digits are compared).
-VERSION = '0.1.0-party.5'
+VERSION = '0.1.0-party.6'
 REPO = 'ezeustech/Eyes-of-Heaven-Rush'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases?per_page=100'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases'

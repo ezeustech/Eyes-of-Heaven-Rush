@@ -264,10 +264,12 @@ def main():
         out = out_root / Path(exe).stem.split('-')[0]
         env.pop('BB_RUSH_ANIME_CACHE',None)
         if env.get('BB_RUSH_ANIME')=='1':
-            anime = out_root/'rush'/'anime.cache'
-            if not anime.is_file() or anime.stat().st_size!=280193720:
+            # The original cache includes incompatible eye and material maps.
+            anime = out_root/'rush'/'anime-colors-v2.cache'
+            if not anime.is_file() or anime.stat().st_size!=228870932:
                 run_script('rush_anime.py',game,PORT/'mods',anime)
-            env['BB_RUSH_ANIME_CACHE'] = str(anime.resolve())
+            if anime.is_file() and anime.stat().st_size==228870932:
+                env['BB_RUSH_ANIME_CACHE'] = str(anime.resolve())
         env.pop('BB_RUSH_ENGLISH_CACHE',None)
         if env.get('BB_RUSH_ENGLISH')=='1':
             english = out_root / 'rush' / 'english.cache'

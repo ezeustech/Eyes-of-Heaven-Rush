@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.5/Rush-Party-Internet.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
-  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.5"><img alt="Release notes" src="https://img.shields.io/badge/Party-Preview-ffcf73?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.6/Rush-Party-Internet.zip"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-59e6ce?style=for-the-badge&amp;labelColor=101e34"></a>
+  <a href="https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/tag/v0.1.0-party.6"><img alt="Release notes" src="https://img.shields.io/badge/Party-Preview-ffcf73?style=for-the-badge&amp;labelColor=101e34"></a>
   <a href="LICENSE"><img alt="GPL version 2" src="https://img.shields.io/badge/License-GPL_2.0-cedae5?style=for-the-badge&amp;labelColor=101e34"></a>
 </p>
 
@@ -23,7 +23,7 @@
 
 ## Quick start
 
-1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.5/Rush-Party-Internet.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Allow 10 GiB for the game plus 5 GiB for Rush.
+1. **[Download the Windows ZIP](https://github.com/ezeustech/Eyes-of-Heaven-Rush/releases/download/v0.1.0-party.6/Rush-Party-Internet.zip)** and extract it to a writable folder. Use Windows x64 with a Vulkan graphics driver. Allow 10 GiB for the game plus 5 GiB for Rush.
 2. Open **PS4Port.exe → Game → Import PKG**. Choose your own supported PKG and a separate destination. Rush downloads and verifies [Orbis](https://github.com/Antti/orbis/releases/tag/v0.6.0) to prepare the game locally. If you already have a decrypted folder, select it under **Game folder**.
 3. On **Home**, choose your mods and press **Play**. The first launch builds local caches. Keep the original game folder available.
 4. For a run, go to **Mode Select → Free Battle**, highlight **1P vs COM** and press **Square** (Xbox **X**, keyboard **F**). Choose **Random Fights** or **Custom Run**.

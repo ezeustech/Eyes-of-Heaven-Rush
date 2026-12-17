@@ -189,7 +189,7 @@ struct Run {
         // A fresh set of opponents receives its own HP each wave.
         float share=enemies().size()==1?1.f/waves():(waves()>1?.78f:1.f);
         return std::clamp((1.f+.52f*(team.friends-1))/(1.f+.64f*(team.foes-1)),.43f,2.04f)
-             * std::sqrt(threat()) * share * (boss()?1.40f:1.f);
+             * std::sqrt(threat()) * share * (boss()?1.40f:1.f) * .90f;
     }
     int limit(Effect e)const{
         switch(e){case Time:case Erase:case Heal:case Dodge:case Rush:case Drain:return 4;
@@ -305,7 +305,10 @@ struct Run {
             drop=int(random(Total)); ++vault.bag[drop];break;
         }
         if(wave+1<waves()){
-            wave++;carry=std::clamp(hp,.01f,1.f);phase=Brief;return;
+            // Keep this wave selected until both choices are saved. A reload
+            // between cards must neither skip the next enemy nor reroll it.
+            carry=std::clamp(hp,.01f,1.f);
+            picks=1;reward();return;
         }
         best=std::max(best,floor);
         auto& record=vault.record[route][level];record=std::max(record,floor);
@@ -326,6 +329,7 @@ struct Run {
         if(phase!=Items)return;
         relic=options[pick];++vault.bag[relic];
         if(--picks>0)reward();
+        else if(wave+1<waves()){++wave;phase=Brief;pick=0;}
         else{++floor;next();phase=Transit;}
     }
     bool use(Vault& vault,int item){

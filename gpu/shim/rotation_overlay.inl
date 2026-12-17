@@ -175,8 +175,16 @@ extern "C" void rot_scene(int next,uintptr_t address,uintptr_t base,int resultSt
                 }
                 printf("Odyssey: guest staged after round %u\n",pairSerial);
             }else if(battle.result())finish(battle.result()>0);
-            else {r.phase=Report;r.pick=0;panel=true;hide=true;}
+            else {r.phase=Report;r.pick=0;panel=true;hide=true;
+                printf("Odyssey: manual result, life mask %x, retired mask %x, score %d\n",battle.mask,battle.retired,roundPoints);}
         }
+    }
+    // Solo only. A retired enemy can leave the arena running forever
+    // without a native grade. Settle once, without fabricating a score.
+    if(!od_role() && scene==0xe && applied && r.phase==Battle && !resultAt &&
+       battle.stalledWin(clockFrame,resultState)){
+        printf("Odyssey: recovering stalled victory, retired mask %x\n",battle.retired);
+        finish(true);
     }
     int t=clockFrame-sceneSince;
     if(panel && r.phase==Transit && clockFrame-transitionAt>30){r.phase=Brief;persist();}
@@ -464,6 +472,13 @@ extern "C" int rot_input(uint32_t* buttons){
         refresh();
     }
     *buttons=0;return 1;
+}
+extern "C" void rot_knockout(unsigned id){
+    std::lock_guard lk(gate);
+    if(scene==0xe && applied && r.phase==Battle && id<4){
+        battle.knockout(id);
+        printf("Odyssey: KO slot %u, retired mask %x, result %d\n",id,battle.retired,battle.result());
+    }
 }
 extern "C" float rot_life(unsigned id,float hp){
     std::lock_guard lk(gate);
@@ -833,7 +848,7 @@ static void draw(){
         label(146,602,65,"Run Score",454);
         label(795,599,69,tally(r.score+earned),463,gold,true,true);
         if(partyGrade)help(grade.result.reinforce?"Reinforcements incoming! Your fighters carry over.":"Returning to the party...");
-        else help(battle.result()<0?"Battle over":r.wave+1<r.waves()?"Reinforcements are on the way!":"Choose your rewards next.");
+        else help(battle.result()<0?"Battle over":r.wave+1<r.waves()?"Choose an upgrade and item before the next wave.":"Choose your rewards next.");
         if(!od_role())keys({{0,"Manual results"}});
         return;
     }
@@ -1008,7 +1023,7 @@ static void draw(){
             help(fmt::format("{}     /     {}     /     {}",maps[r.stage],skinName(r.hero,r.outfits[r.hero]),info));
             if(nextAt>0)keys({{4,"Skin"},{1,"Fight now"},{2,"Items"},{0,"Pause countdown"}});
             else if(scene==0x7c||scene==0x1b)keys({{4,"Skin"},{1,"Fight"},{2,"Items"},{3,"New run"},{0,"Save and exit"}});
-            else keys({{1,"Continue to Character Select"},{2,"Items"}});
+            else keys({{1,"Resume, then Options > Character Select"},{2,"Items"}});
         }
         return;
     }

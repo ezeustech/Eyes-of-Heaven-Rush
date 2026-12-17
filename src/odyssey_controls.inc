@@ -242,7 +242,12 @@ static void __attribute__((ms_abi)) od_damage(uint64_t life,uint64_t nonlethal,
     unsigned force=(unsigned)regs[5];
     unsigned id=od_authority()?od_life_slot(base,life):4;
     if(id>=4){
-        regs[7]=damage(life,amount,ratio,(unsigned)nonlethal,force);
+        unsigned ko=damage(life,amount,ratio,(unsigned)nonlethal,force);
+        regs[7]=ko;
+        if(ko && !od_role() && *(float*)(life+0x18)==0.f){
+            unsigned local=od_life_slot(base,life);
+            if(local<4)rot_knockout(local);
+        }
         return;
     }
     OdCombat *c=&od_step.combat;
@@ -250,6 +255,7 @@ static void __attribute__((ms_abi)) od_damage(uint64_t life,uint64_t nonlethal,
     if(od_role()==1){
         unsigned ko=damage(life,amount,ratio,(unsigned)nonlethal,force);
         regs[7]=ko;
+        if(ko && *(float*)(life+0x18)==0.f)rot_knockout(id);
         if(od_step.serial!=od_round || !od_step.tick)return;
         float hp=*(float*)(life+0x18),recovery=*(float*)(life+0x8c);
         if(!(hp>=0 && hp<=maximum))return;
@@ -755,7 +761,12 @@ static void __attribute__((ms_abi)) odyssey_viewer(uint64_t a,uint64_t b,
 
 static void odyssey_controls_install(uint64_t size) {
     const char *lab=getenv("BB_ODYSSEY_COOP_LAB"), *mode=getenv("BB_ODYSSEY");
-    if (!lab || *lab!='1' || !mode || *mode!='1') return;
+    if (!mode || *mode!='1') return;
+    if (!lab || *lab!='1'){
+        if(size>=0x22af8a8 && od_damage_install())puts("Odyssey: solo KO tracking ready");
+        else puts("Odyssey: using life ticks for KOs");
+        return;
+    }
     if (!od_attach()) { puts("Odyssey: party link unavailable"); return; }
     od_partner.trace=getenv("BB_ODYSSEY_COOP_TRACE")!=NULL;
     if (size<0x22af8a8 ||

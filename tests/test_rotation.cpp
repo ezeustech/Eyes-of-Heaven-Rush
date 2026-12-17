@@ -69,6 +69,11 @@ int main(){
         for(int j=team.friends;j<team.size();j++)wave.tick(probe,j,0,30);
         assert(wave.result()==1);
         r.phase=Battle;r.outcome(true,.5f,p.vault);
+        if(i+1<r.waves()){
+            assert(r.phase==Reward && r.picks==1 && r.wave==i);
+            r.take();r.loot(p.vault);
+            assert(r.phase==Brief && r.wave==i+1 && r.carry==.5f);
+        }
       }
       for(int k=0;k<picks;k++){
         assert(r.phase==Reward);
@@ -127,12 +132,53 @@ int main(){
  BattleState b;r.phase=Armed;
  for(int i=0;i<4;i++)b.init(r,i,50000);
  for(int i=b.team.friends;i<b.team.size();i++)b.tick(r,i,0,30);assert(b.result()==1);
+ // Real solo cases: KO before the last tick, winner reset, and a stalled grade.
+ for(int fighter:{Diavolo,Moon}){
+    Profile test;Run& run=test.run;run.hero=fighter;run.route=Follow;run.start(423);
+    for(int i=0;i<N;i++)if(std::string(fights[i].name)==(fighter==Diavolo?"The Arrow":"Gravity Reversed"))run.encounter=i;
+    run.side=1;run.breach=0;run.prepare();run.phase=Armed;
+    BattleState match;
+    assert(match.init(run,0,36000)==36000);
+    float enemy=match.init(run,1,42000);
+    assert(std::abs(enemy-42000*.90f*std::sqrt(.88f)*(fighter==Diavolo?.78f:1.f)/1.64f)<.1f);
+    match.init(run,2,45000);
+    match.tick(run,0,17000,30);
+    float carry=match.life[0].hp;
+    match.knockout(1);match.knockout(1);
+    assert(!match.result() && !match.stalledWin(30,-1));
+    match.knockout(2);match.init(run,0,36000);
+    assert(match.result()==1 && match.life[0].hp==carry);
+    assert(!match.stalledWin(31,-1) && !match.stalledWin(999,4));
+    assert(!match.stalledWin(1000,-1) && match.stalledWin(1450,-1));
+    run.outcome(true,carry/36000,test.vault,6600);
+    assert(run.phase==Reward && run.options[0]>=C && run.picks==1);
+    assert(test.save("out/rotation-stall.test"));
+    Profile saved;assert(saved.load("out/rotation-stall.test"));
+    auto& restored=saved.run;
+    assert(restored.phase==Reward && restored.score==6600);
+    Effect effect=restored.card(restored.options[0]).effect;
+    restored.take();assert(restored.ranks[effect]==1 && restored.phase==Items);
+    saved.archive();restored=Run{};saved.vault.bag[Disc]=1;
+    assert(saved.recall(0) && restored.phase==Items);
+    restored.loot(saved.vault);
+    assert(restored.ranks[effect]==1 && restored.score==6600);
+    if(fighter==Diavolo){
+        assert(restored.phase==Brief && restored.wave==1 && restored.floor==1 && restored.lineup().ids[1]==Giorno);
+        restored.phase=Armed;
+        match.init(restored,0,36000);match.init(restored,1,44000);
+        assert(!match.result() && !match.retired && !match.stalledSince);
+        restored.ranks[Force]=4;
+        assert(match.tick(restored,1,2.f,30)>0 && !match.result());
+        assert(match.tick(restored,1,0,30)==0 && match.result()==1);
+    }else assert(restored.phase==Transit && restored.floor==2);
+ }
  // Each distinct result counts once, even across waves and restores.
  static_assert(sizeof(Profile)==3784,"Keep the v3/v4 binary layout");
  Profile scoring;auto& sr=scoring.run;sr.route=Follow;sr.hero=DIO;sr.start(832);
  for(int i=0;i<N;i++)if(std::string(fights[i].name)=="The Final Road")sr.encounter=i;
  sr.side=1;sr.stage=3;sr.phase=Battle;
- sr.outcome(true,.8f,scoring.vault,26450);assert(sr.phase==Brief && sr.wave==1);
+ sr.outcome(true,.8f,scoring.vault,26450);assert(sr.phase==Reward && sr.wave==0);
+ sr.take();sr.loot(scoring.vault);assert(sr.phase==Brief && sr.wave==1);
  sr.outcome(true,.8f,scoring.vault,26450);assert(sr.score==26450);
  sr.phase=Battle;sr.outcome(true,.5f,scoring.vault,24800);
  assert(sr.score==51250 && sr.lastScore==24800 && sr.phase==Reward);

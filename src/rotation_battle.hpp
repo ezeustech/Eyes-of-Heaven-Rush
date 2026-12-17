@@ -7,11 +7,24 @@ struct BattleState {
     int mask=0,hits=0,taken=0;
     Run::Lineup team{};
     float leech=0;
+    // Retired actors can disappear before their last life tick. The results
+    // scene can also initialize the winners again before Odyssey sees it.
+    int retired=0;
+    void knockout(unsigned id){
+        if(id<4 && (mask&(1<<id)))retired|=1<<id;
+    }
+    int stalledSince=0;
+    bool stalledWin(int frame,int resultState){
+        if(resultState>=0 || result()!=1){stalledSince=0;return false;}
+        if(!stalledSince)stalledSince=frame;
+        return frame-stalledSince>=450;
+    }
     float init(Run& run,unsigned id,float vanilla) {
         if(id>=4 || (run.phase!=Armed && run.phase!=Battle))return vanilla;
         if(run.phase==Armed){*this={}; team=run.lineup(); run.phase=Battle;}
         float k=id==0?1+.16f*run.ranks[Heart] : int(id)<team.friends?.85f:run.foeHP();
         if(int(id)>=team.size())return vanilla;
+        if(result()!=0)return vanilla*k;
         Life& l=life[id]; l={}; l.hp=l.max=vanilla*k;
         mask|=1<<id;
         return l.hp;
@@ -29,6 +42,8 @@ struct BattleState {
     float tick(Run& r,unsigned id,float hp,unsigned hz){
         if(id>=4 || r.phase!=Battle || !(mask&(1<<id)) || !hz || !std::isfinite(hp))return hp;
         auto& l=life[id];auto& me=life[0];int* rank=r.ranks;
+        const float original=hp;
+        const bool living=original>0;
         const float delta=l.hp-hp;
         ++l.ticks;
         if(hp>0 && delta>.01f){
@@ -57,6 +72,9 @@ struct BattleState {
             float part=std::min(l.dot,std::max(.05f,l.dot*2.f/hz));
             hp-=part;l.dot-=part;
         }
+        // Only the native damage path can retire a fighter and advance
+        // the victory scene. Bonus damage must not silently set HP to zero.
+        if(living && hp<=0)hp=std::min(1.f,original);
         l.hp=std::clamp(hp,0.f,l.max);
         return l.hp;
     }
@@ -65,7 +83,7 @@ struct BattleState {
     int result()const{
         if(!team.size()||mask!=(1<<team.size())-1)return 0;
         bool alive=false,opponent=false;
-        for(int i=0;i<team.size();i++)if(life[i].hp>0)(i<team.friends?alive:opponent)=true;
+        for(int i=0;i<team.size();i++)if(!(retired&(1<<i)) && life[i].hp>0)(i<team.friends?alive:opponent)=true;
         if(!alive)return -1;
         if(!opponent)return 1;
         return 0;

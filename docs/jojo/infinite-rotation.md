@@ -13,7 +13,7 @@ Open **Mode Select → Free Battle** and highlight **1P vs COM**. Press **Square
 - The preview shows the current wave. Cross starts it from Free Battle or Character Select. In an existing briefing, Square opens a new run without changing the current one until you confirm. Circle returns to the saved run. Hold L2 and R2 and tap Square to retire.
 - Setup accelerates only the automated menu steps. Circle during those steps returns control. Game loading and introductions still take time.
 - Press **Cross** on the native Total Score screen. Odyssey adds that score to the run tally and advances through the results prompts. The tally counts each completed wave once and is saved with the run. Existing runs start their tally at zero because prior results were never stored.
-- After the last wave, choose your upgrades and items. The next briefing starts a two-second countdown. **Circle** pauses it for changes. **Cross** starts the battle immediately. During the tally, Circle hands back the original results controls. If manual controls appear, choose **Character Select** and confirm Yes. If the game cannot determine a winner, use Left or Right and Cross to report the result or Circle to replay.
+- After each wave you win, choose an upgrade and an item. The last wave awards the full chapter prize. The next briefing starts a two-second countdown. **Circle** pauses it for changes. **Cross** starts the battle immediately. During the tally, Circle hands back the original results controls. If manual controls appear, choose **Character Select** and confirm Yes. If the game cannot determine a winner, use Left or Right and Cross to report the result or Circle to replay. In solo play, if every opponent is retired and no grade appears for about 15 seconds at 30 FPS, Odyssey saves your win and opens the reward cards. No score is invented. If you are still in the arena after choosing your rewards, resume and select **Options → Character Select** to continue.
 - Each encounter chooses a stage from its story Part, including during a Page Break. Some Parts only have one matching arena. Automatic stage navigation assumes the carousel starts on Joestar Residence.
 
 ## Costumes
@@ -24,7 +24,7 @@ Custom Run remembers the equipped costume through saves and new encounters. Rand
 
 ## Teams
 
-Solo fighters have no placeholder partners. Odyssey uses 1v1, 1v2, 2v1 and 2v2 layouts. A three-fighter team winning crashed the game during the transition to results in live tests. Larger crews now fight in waves with carried health. In All Six Crusaders, DIO faces three pairs. When you play a crew member, your partners rotate in and the boss's HP budget is divided across waves. You receive upgrade cards after clearing the last wave.
+Solo fighters have no placeholder partners. Odyssey uses 1v1, 1v2, 2v1 and 2v2 layouts. A three-fighter team winning crashed the game during the transition to results in live tests. Larger crews now fight in waves with carried health. In All Six Crusaders, DIO faces three pairs. When you play a crew member, your partners rotate in and the boss's HP budget is divided across waves. Choose one upgrade and one item between waves. Your fighter, remaining health and upgrades carry into the next wave. The final wave still awards one set of choices for a normal fight, three for a Page Break and five for the secret boss. Odyssey enemies have 10% less HP than in Preview 6.
 
 ## Items and saves
 

@@ -15,7 +15,8 @@ struct Profile {
     }
     bool recall(int n){
         if(n<0||n>=fallen || !vault.bag[Disc] || run.phase!=Setup)return false;
-        --vault.bag[Disc]; run=past[n]; run.carry=1;run.phase=Brief;run.pick=0;
+        --vault.bag[Disc]; run=past[n];
+        if(run.phase!=Reward && run.phase!=Items){run.carry=1;run.phase=Brief;run.pick=0;}
         for(int i=n+1;i<fallen;i++)past[i-1]=past[i];
         --fallen;return true;
     }

@@ -20,6 +20,7 @@ int rot_pair_focus(void);
 int rot_pair_live(void);
 unsigned rot_pair_sending(void);
 float rot_life(unsigned id,float hp);
+void rot_knockout(unsigned id);
 float rot_tick(unsigned id,float hp,unsigned hz,unsigned action,float* pos);
 
 unsigned rot_bonus(unsigned id,int erase);
